@@ -1,0 +1,21 @@
+import types::*;
+import corectrl::*;
+
+module BranchUnit (
+    op1      : input  UIntX   ,
+    op2      : input  UIntX   ,
+    branch_op: input  BranchOp,
+    taken    : output logic   ,
+) {
+    always_comb {
+        case branch_op {
+            BranchOp::EQ : taken = op1 == op2;
+            BranchOp::NE : taken = op1 != op2;
+            BranchOp::LT : taken = $signed(op1) <: $signed(op2);
+            BranchOp::GE : taken = $signed(op1) >= $signed(op2);
+            BranchOp::LTU: taken = op1 <: op2;
+            BranchOp::GEU: taken = op1 >= op2;
+            default      : taken = 0;
+        }
+    }
+}

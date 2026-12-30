@@ -39,26 +39,17 @@ RV64GC_Zba_Zbb_Zicondへの対応を目指します。
 | HDL | Veryl |
 | FPGAボード | Sipeed Tang Console 138K |
 | FPGA | Gowin GW5AST-138K |
-| シミュレーション | Verilator |
+| シミュレーション | Veryl Simulator / Verilator |
 | 論理合成・配置配線 | Gowin EDA |
 | 開発環境 | Ubuntu 24.04 / WSL2 |
 | エディタ | Visual Studio Code |
-
-## 開発方針
-
-- コードの可読性・保守性を重視する
-- 機能単位でモジュールを分離する
-- 段階的な実装と動作検証を行う
-- FPGAの回路使用率と動作周波数を考慮する
-- APEXシリーズで得られた研究成果を活用する
-- 独自のCPUアーキテクチャや高速化手法を研究・検討する
 
 ## 開発状況
 現段階での開発予定です。
 
 順次必要だと思う機能を追加していきます。
 
-- [ ] RV64I シングルサイクル・インオーダーCPU
+- [x] RV64I シングルサイクル・インオーダーCPU
 - [ ] RV64I パイプライン化
 - [ ] キャッシュの実装
 - [ ] 分岐予測の実装
@@ -71,6 +62,10 @@ RV64GC_Zba_Zbb_Zicondへの対応を目指します。
 - [ ] Zicsr・Zifencei拡張への対応
 - [ ] Zba・Zbb拡張への対応
 - [ ] Zicond拡張への対応
+
+## AI利用
+
+RTLを含む一部のコーディングにCodexを使用しています。
 
 ## ライセンス
 

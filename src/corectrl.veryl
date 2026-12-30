@@ -1,0 +1,81 @@
+package corectrl {
+    enum Op1Sel: logic<2> {
+        RS1,
+        PC,
+        ZERO,
+    }
+
+    enum Op2Sel: logic {
+        RS2,
+        IMM,
+    }
+
+    enum ImmType: logic<3> {
+        NONE,
+        I,
+        S,
+        B,
+        U,
+        J,
+    }
+
+    enum BranchOp: logic<3> {
+        NONE,
+        EQ,
+        NE,
+        LT,
+        GE,
+        LTU,
+        GEU,
+    }
+
+    enum JumpOp: logic<2> {
+        NONE,
+        JAL,
+        JALR,
+    }
+
+    enum MemSize: logic<2> {
+        BYTE,
+        HALF,
+        WORD,
+        DWORD,
+    }
+
+    enum WbSel: logic<2> {
+        ALU,
+        MEM,
+        PC4,
+    }
+
+    enum AluOp: logic<4> {
+        ADD,
+        SUB,
+        AND,
+        OR,
+        XOR,
+        SLL,
+        SRL,
+        SRA,
+        SLT,
+        SLTU,
+    }
+
+    struct InstCtrl {
+        alu_op   : AluOp   ,
+        op1_sel  : Op1Sel  ,
+        op2_sel  : Op2Sel  ,
+        imm_type : ImmType ,
+        branch_op: BranchOp,
+        jump_op  : JumpOp  ,
+        mem_size : MemSize ,
+        wb_sel   : WbSel   ,
+
+        is_word     : logic,
+        reg_wen     : logic,
+        mem_read    : logic,
+        mem_write   : logic,
+        mem_unsigned: logic,
+        illegal     : logic,
+    }
+}

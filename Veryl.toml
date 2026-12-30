@@ -4,3 +4,6 @@ version = "0.1.0"
 [build]
 sources = ["src"]
 target = {type = "directory", path = "target"}
+[format]
+indent_width = 4
+max_width = 160

@@ -1,0 +1,296 @@
+import types::*;
+import corectrl::*;
+import isa::*;
+
+module Decoder (
+    inst_data: input  Inst    ,
+    rs1      : output RegAddr ,
+    rs2      : output RegAddr ,
+    rd       : output RegAddr ,
+    ctrl     : output InstCtrl,
+) {
+    let opcode: logic<7> = inst_data[6:0];
+    let funct3: logic<3> = inst_data[14:12];
+    let funct6: logic<6> = inst_data[31:26];
+    let funct7: logic<7> = inst_data[31:25];
+
+    assign rs1 = inst_data[19:15];
+    assign rs2 = inst_data[24:20];
+    assign rd  = inst_data[11:7];
+
+    always_comb {
+        ctrl.alu_op    = AluOp::ADD;
+        ctrl.op1_sel   = Op1Sel::RS1;
+        ctrl.op2_sel   = Op2Sel::RS2;
+        ctrl.imm_type  = ImmType::NONE;
+        ctrl.branch_op = BranchOp::NONE;
+        ctrl.jump_op   = JumpOp::NONE;
+        ctrl.mem_size  = MemSize::BYTE;
+        ctrl.wb_sel    = WbSel::ALU;
+
+        ctrl.is_word      = 0;
+        ctrl.reg_wen      = 0;
+        ctrl.mem_read     = 0;
+        ctrl.mem_write    = 0;
+        ctrl.mem_unsigned = 0;
+        ctrl.illegal      = 1;
+
+        case opcode {
+            OPC_OP: {
+                ctrl.illegal = 0;
+                ctrl.reg_wen = 1;
+
+                case funct7 {
+                    7'b0000000: {
+                        case funct3 {
+                            3'b000 : ctrl.alu_op  = AluOp::ADD;
+                            3'b001 : ctrl.alu_op  = AluOp::SLL;
+                            3'b010 : ctrl.alu_op  = AluOp::SLT;
+                            3'b011 : ctrl.alu_op  = AluOp::SLTU;
+                            3'b100 : ctrl.alu_op  = AluOp::XOR;
+                            3'b101 : ctrl.alu_op  = AluOp::SRL;
+                            3'b110 : ctrl.alu_op  = AluOp::OR;
+                            3'b111 : ctrl.alu_op  = AluOp::AND;
+                            default: ctrl.illegal = 1;
+                        }
+                    }
+
+                    7'b0100000: {
+                        case funct3 {
+                            3'b000 : ctrl.alu_op  = AluOp::SUB;
+                            3'b101 : ctrl.alu_op  = AluOp::SRA;
+                            default: ctrl.illegal = 1;
+                        }
+                    }
+
+                    default: ctrl.illegal = 1;
+                }
+            }
+
+            OPC_OP_IMM: {
+                ctrl.illegal  = 0;
+                ctrl.reg_wen  = 1;
+                ctrl.op2_sel  = Op2Sel::IMM;
+                ctrl.imm_type = ImmType::I;
+
+                case funct3 {
+                    3'b000: ctrl.alu_op = AluOp::ADD;
+                    3'b010: ctrl.alu_op = AluOp::SLT;
+                    3'b011: ctrl.alu_op = AluOp::SLTU;
+                    3'b100: ctrl.alu_op = AluOp::XOR;
+                    3'b110: ctrl.alu_op = AluOp::OR;
+                    3'b111: ctrl.alu_op = AluOp::AND;
+
+                    3'b001: {
+                        if funct6 == 6'b000000 {
+                            ctrl.alu_op = AluOp::SLL;
+                        } else {
+                            ctrl.illegal = 1;
+                        }
+                    }
+
+                    3'b101: {
+                        case funct6 {
+                            6'b000000: ctrl.alu_op  = AluOp::SRL;
+                            6'b010000: ctrl.alu_op  = AluOp::SRA;
+                            default  : ctrl.illegal = 1;
+                        }
+                    }
+
+                    default: ctrl.illegal = 1;
+                }
+            }
+
+            OPC_OP_32: {
+                ctrl.illegal = 0;
+                ctrl.reg_wen = 1;
+                ctrl.is_word = 1;
+
+                case funct7 {
+                    7'b0000000: {
+                        case funct3 {
+                            3'b000 : ctrl.alu_op  = AluOp::ADD;
+                            3'b001 : ctrl.alu_op  = AluOp::SLL;
+                            3'b101 : ctrl.alu_op  = AluOp::SRL;
+                            default: ctrl.illegal = 1;
+                        }
+                    }
+
+                    7'b0100000: {
+                        case funct3 {
+                            3'b000 : ctrl.alu_op  = AluOp::SUB;
+                            3'b101 : ctrl.alu_op  = AluOp::SRA;
+                            default: ctrl.illegal = 1;
+                        }
+                    }
+
+                    default: ctrl.illegal = 1;
+                }
+            }
+
+            OPC_OP_IMM_32: {
+                ctrl.illegal  = 0;
+                ctrl.reg_wen  = 1;
+                ctrl.is_word  = 1;
+                ctrl.op2_sel  = Op2Sel::IMM;
+                ctrl.imm_type = ImmType::I;
+
+                case funct3 {
+                    3'b000: ctrl.alu_op = AluOp::ADD;
+
+                    3'b001: {
+                        if funct7 == 7'b0000000 {
+                            ctrl.alu_op = AluOp::SLL;
+                        } else {
+                            ctrl.illegal = 1;
+                        }
+                    }
+
+                    3'b101: {
+                        case funct7 {
+                            7'b0000000: ctrl.alu_op  = AluOp::SRL;
+                            7'b0100000: ctrl.alu_op  = AluOp::SRA;
+                            default   : ctrl.illegal = 1;
+                        }
+                    }
+
+                    default: ctrl.illegal = 1;
+                }
+            }
+
+            OPC_LOAD: {
+                ctrl.illegal  = 0;
+                ctrl.reg_wen  = 1;
+                ctrl.mem_read = 1;
+
+                ctrl.alu_op   = AluOp::ADD;
+                ctrl.op1_sel  = Op1Sel::RS1;
+                ctrl.op2_sel  = Op2Sel::IMM;
+                ctrl.imm_type = ImmType::I;
+                ctrl.wb_sel   = WbSel::MEM;
+
+                case funct3 {
+                    3'b000: ctrl.mem_size = MemSize::BYTE;
+                    3'b001: ctrl.mem_size = MemSize::HALF;
+                    3'b010: ctrl.mem_size = MemSize::WORD;
+                    3'b011: ctrl.mem_size = MemSize::DWORD;
+
+                    3'b100: {
+                        ctrl.mem_size     = MemSize::BYTE;
+                        ctrl.mem_unsigned = 1;
+                    }
+
+                    3'b101: {
+                        ctrl.mem_size     = MemSize::HALF;
+                        ctrl.mem_unsigned = 1;
+                    }
+
+                    3'b110: {
+                        ctrl.mem_size     = MemSize::WORD;
+                        ctrl.mem_unsigned = 1;
+                    }
+
+                    default: ctrl.illegal = 1;
+                }
+            }
+
+            OPC_STORE: {
+                ctrl.illegal   = 0;
+                ctrl.mem_write = 1;
+
+                ctrl.alu_op   = AluOp::ADD;
+                ctrl.op1_sel  = Op1Sel::RS1;
+                ctrl.op2_sel  = Op2Sel::IMM;
+                ctrl.imm_type = ImmType::S;
+
+                case funct3 {
+                    3'b000 : ctrl.mem_size = MemSize::BYTE;
+                    3'b001 : ctrl.mem_size = MemSize::HALF;
+                    3'b010 : ctrl.mem_size = MemSize::WORD;
+                    3'b011 : ctrl.mem_size = MemSize::DWORD;
+                    default: ctrl.illegal  = 1;
+                }
+            }
+
+            OPC_BRANCH: {
+                ctrl.illegal  = 0;
+                ctrl.alu_op   = AluOp::ADD;
+                ctrl.op1_sel  = Op1Sel::PC;
+                ctrl.op2_sel  = Op2Sel::IMM;
+                ctrl.imm_type = ImmType::B;
+
+                case funct3 {
+                    3'b000 : ctrl.branch_op = BranchOp::EQ;
+                    3'b001 : ctrl.branch_op = BranchOp::NE;
+                    3'b100 : ctrl.branch_op = BranchOp::LT;
+                    3'b101 : ctrl.branch_op = BranchOp::GE;
+                    3'b110 : ctrl.branch_op = BranchOp::LTU;
+                    3'b111 : ctrl.branch_op = BranchOp::GEU;
+                    default: ctrl.illegal   = 1;
+                }
+            }
+
+            OPC_JAL: {
+                ctrl.illegal  = 0;
+                ctrl.reg_wen  = 1;
+                ctrl.alu_op   = AluOp::ADD;
+                ctrl.op1_sel  = Op1Sel::PC;
+                ctrl.op2_sel  = Op2Sel::IMM;
+                ctrl.imm_type = ImmType::J;
+                ctrl.jump_op  = JumpOp::JAL;
+                ctrl.wb_sel   = WbSel::PC4;
+            }
+
+            OPC_JALR: {
+                if funct3 == 3'b000 {
+                    ctrl.illegal  = 0;
+                    ctrl.reg_wen  = 1;
+                    ctrl.alu_op   = AluOp::ADD;
+                    ctrl.op1_sel  = Op1Sel::RS1;
+                    ctrl.op2_sel  = Op2Sel::IMM;
+                    ctrl.imm_type = ImmType::I;
+                    ctrl.jump_op  = JumpOp::JALR;
+                    ctrl.wb_sel   = WbSel::PC4;
+                }
+            }
+
+            OPC_LUI: {
+                ctrl.illegal  = 0;
+                ctrl.reg_wen  = 1;
+                ctrl.alu_op   = AluOp::ADD;
+                ctrl.op1_sel  = Op1Sel::ZERO;
+                ctrl.op2_sel  = Op2Sel::IMM;
+                ctrl.imm_type = ImmType::U;
+            }
+
+            OPC_AUIPC: {
+                ctrl.illegal  = 0;
+                ctrl.reg_wen  = 1;
+                ctrl.alu_op   = AluOp::ADD;
+                ctrl.op1_sel  = Op1Sel::PC;
+                ctrl.op2_sel  = Op2Sel::IMM;
+                ctrl.imm_type = ImmType::U;
+            }
+
+            OPC_MISC_MEM: {
+                if funct3 == 3'b000 {
+                    ctrl.illegal = 0;
+                }
+            }
+
+            OPC_SYSTEM: {
+                ctrl.illegal = 1;
+            }
+
+            default: ctrl.illegal = 1;
+        }
+
+        if ctrl.illegal {
+            ctrl.reg_wen   = 0;
+            ctrl.mem_read  = 0;
+            ctrl.mem_write = 0;
+            ctrl.branch_op = BranchOp::NONE;
+            ctrl.jump_op   = JumpOp::NONE;
+        }
+    }
+}

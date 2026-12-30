@@ -6,3 +6,9 @@
 
 # Verilator
 obj_dir/
+
+# RISC-V tests output
+/tests/build/
+
+#vscode
+.vscode/

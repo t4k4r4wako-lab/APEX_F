@@ -1,0 +1,7 @@
+import core_config::*;
+
+package types {
+    type UIntX   = logic<XLEN>          ;
+    type RegAddr = logic<REG_ADDR_WIDTH>;
+    type Inst    = logic<ILEN>          ;
+}

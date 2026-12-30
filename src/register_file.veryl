@@ -1,0 +1,24 @@
+import core_config::*;
+import types::*;
+
+module RegisterFile (
+    clk   : input  clock  ,
+    rs1   : input  RegAddr,
+    rs2   : input  RegAddr,
+    rd    : input  RegAddr,
+    wen   : input  logic  ,
+    wdata : input  UIntX  ,
+    rdata1: output UIntX  ,
+    rdata2: output UIntX  ,
+) {
+    var regs: UIntX [REG_COUNT];
+
+    assign rdata1 = if rs1 == 0 ? 0 : regs[rs1];
+    assign rdata2 = if rs2 == 0 ? 0 : regs[rs2];
+
+    always_ff (clk) {
+        if wen && rd != 0 {
+            regs[rd] = wdata;
+        }
+    }
+}

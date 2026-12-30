@@ -1,0 +1,34 @@
+import types::*;
+import corectrl::*;
+
+module Alu (
+    op1    : input  UIntX,
+    op2    : input  UIntX,
+    op     : input  AluOp,
+    is_word: input  logic,
+    result : output UIntX,
+) {
+    var raw_result: UIntX;
+
+    let shamt    : logic<6> = if is_word ? {1'b0, op2[4:0]} : op2[5:0];
+    let srl_input: UIntX    = if is_word ? {32'b0, op1[31:0]} : op1;
+    let sra_input: UIntX    = if is_word ? {op1[31] repeat 32, op1[31:0]} : op1;
+
+    always_comb {
+        case op {
+            AluOp::ADD : raw_result = op1 + op2;
+            AluOp::SUB : raw_result = op1 - op2;
+            AluOp::AND : raw_result = op1 & op2;
+            AluOp::OR  : raw_result = op1 | op2;
+            AluOp::XOR : raw_result = op1 ^ op2;
+            AluOp::SLL : raw_result = op1 << shamt;
+            AluOp::SRL : raw_result = srl_input >> shamt;
+            AluOp::SRA : raw_result = $signed(sra_input) >>> shamt;
+            AluOp::SLT : raw_result = ($signed(op1) <: $signed(op2)) as UIntX;
+            AluOp::SLTU: raw_result = (op1 <: op2) as UIntX;
+            default    : raw_result = 0;
+        }
+    }
+
+    assign result = if is_word ? {raw_result[31] repeat 32, raw_result[31:0]} : raw_result;
+}

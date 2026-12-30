@@ -1,0 +1,49 @@
+import types::*;
+
+module Top (
+    clk   : input  clock,
+    rst   : input  reset,
+    halted: output logic,
+) {
+    var imem_addr : UIntX;
+    var imem_rdata: Inst ;
+
+    var dmem_addr : UIntX   ;
+    var dmem_rdata: UIntX   ;
+    var dmem_wdata: UIntX   ;
+    var dmem_wmask: logic<8>;
+    var dmem_read : logic   ;
+    var dmem_write: logic   ;
+
+    inst u_core: Core (
+        clk       : clk       ,
+        rst       : rst       ,
+        imem_addr : imem_addr ,
+        imem_rdata: imem_rdata,
+        dmem_addr : dmem_addr ,
+        dmem_rdata: dmem_rdata,
+        dmem_wdata: dmem_wdata,
+        dmem_wmask: dmem_wmask,
+        dmem_read : dmem_read ,
+        dmem_write: dmem_write,
+        halted    : halted    ,
+    );
+
+    inst u_imem: InstructionMemory #(
+        DEPTH: 1024,
+    ) (
+        addr : imem_addr ,
+        rdata: imem_rdata,
+    );
+
+    inst u_dmem: DataMemory #(
+        DEPTH: 1024,
+    ) (
+        clk  : clk       ,
+        addr : dmem_addr ,
+        wen  : dmem_write,
+        wdata: dmem_wdata,
+        wmask: dmem_wmask,
+        rdata: dmem_rdata,
+    );
+}

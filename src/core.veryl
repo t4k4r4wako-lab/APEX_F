@@ -1,0 +1,173 @@
+import types::*;
+import corectrl::*;
+
+module Core (
+    clk: input clock,
+    rst: input reset,
+
+    imem_addr : output UIntX,
+    imem_rdata: input  Inst ,
+
+    dmem_addr : output UIntX   ,
+    dmem_rdata: input  UIntX   ,
+    dmem_wdata: output UIntX   ,
+    dmem_wmask: output logic<8>,
+    dmem_read : output logic   ,
+    dmem_write: output logic   ,
+
+    halted: output logic,
+) {
+    var pc     : UIntX;
+    var next_pc: UIntX;
+    var stopped: logic;
+
+    var rs1 : RegAddr ;
+    var rs2 : RegAddr ;
+    var rd  : RegAddr ;
+    var ctrl: InstCtrl;
+
+    var rs1_data: UIntX;
+    var rs2_data: UIntX;
+    var imm     : UIntX;
+
+    var alu_op1   : UIntX;
+    var alu_op2   : UIntX;
+    var alu_result: UIntX;
+
+    var branch_taken: logic;
+
+    var load_data : UIntX;
+    var misaligned: logic;
+
+    var wb_data: UIntX;
+    var wb_en  : logic;
+
+    let pc4: UIntX = pc + 4;
+
+    let mem_access: logic = ctrl.mem_read || ctrl.mem_write;
+
+    let control_taken: logic = branch_taken || ctrl.jump_op != JumpOp::NONE;
+
+    let fault: logic = ctrl.illegal || (mem_access && misaligned) || (control_taken && next_pc[1:0] != 0);
+
+    let active: logic = !stopped && !fault;
+
+    inst u_decoder: Decoder (
+        inst_data: imem_rdata,
+        rs1      : rs1       ,
+        rs2      : rs2       ,
+        rd       : rd        ,
+        ctrl     : ctrl      ,
+    );
+
+    inst u_regfile: RegisterFile (
+        clk   : clk     ,
+        rs1   : rs1     ,
+        rs2   : rs2     ,
+        rd    : rd      ,
+        wen   : wb_en   ,
+        wdata : wb_data ,
+        rdata1: rs1_data,
+        rdata2: rs2_data,
+    );
+
+    inst u_immgen: ImmediateGenerator (
+        inst_data: imem_rdata   ,
+        imm_type : ctrl.imm_type,
+        imm      : imm          ,
+    );
+
+    inst u_alu: Alu (
+        op1    : alu_op1     ,
+        op2    : alu_op2     ,
+        op     : ctrl.alu_op ,
+        is_word: ctrl.is_word,
+        result : alu_result  ,
+    );
+
+    inst u_branch: BranchUnit (
+        op1      : rs1_data      ,
+        op2      : rs2_data      ,
+        branch_op: ctrl.branch_op,
+        taken    : branch_taken  ,
+    );
+
+    inst u_lsu: LoadStoreUnit (
+        addr        : alu_result       ,
+        store_data  : rs2_data         ,
+        mem_rdata   : dmem_rdata       ,
+        mem_size    : ctrl.mem_size    ,
+        mem_unsigned: ctrl.mem_unsigned,
+        mem_addr    : dmem_addr        ,
+        mem_wdata   : dmem_wdata       ,
+        mem_wmask   : dmem_wmask       ,
+        load_data   : load_data        ,
+        misaligned  : misaligned       ,
+    );
+
+    always_comb {
+        case ctrl.op1_sel {
+            Op1Sel::RS1 : alu_op1 = rs1_data;
+            Op1Sel::PC  : alu_op1 = pc;
+            Op1Sel::ZERO: alu_op1 = 0;
+            default     : alu_op1 = 0;
+        }
+
+        case ctrl.op2_sel {
+            Op2Sel::RS2: alu_op2 = rs2_data;
+            Op2Sel::IMM: alu_op2 = imm;
+            default    : alu_op2 = 0;
+        }
+    }
+
+    always_comb {
+        case ctrl.wb_sel {
+            WbSel::ALU: wb_data = alu_result;
+            WbSel::MEM: wb_data = load_data;
+            WbSel::PC4: wb_data = pc4;
+            default   : wb_data = 0;
+        }
+    }
+
+    always_comb {
+        next_pc = pc4;
+
+        case ctrl.jump_op {
+            JumpOp::JAL: {
+                next_pc = alu_result;
+            }
+
+            JumpOp::JALR: {
+                next_pc = {alu_result[63:1], 1'b0};
+            }
+
+            default: {
+                if branch_taken {
+                    next_pc = alu_result;
+                }
+            }
+        }
+    }
+
+    assign imem_addr = pc;
+    assign halted    = stopped;
+
+    assign wb_en      = active && ctrl.reg_wen && rst;
+    assign dmem_read  = active && ctrl.mem_read && rst;
+    assign dmem_write = active && ctrl.mem_write && rst;
+
+    always_ff (clk, rst) {
+        if_reset {
+            pc      = 0;
+            stopped = 0;
+        } else {
+            if !stopped {
+                if fault {
+                    stopped = 1;
+                } else {
+                    pc = next_pc;
+                }
+            }
+        }
+    }
+}

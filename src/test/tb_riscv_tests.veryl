@@ -1,0 +1,95 @@
+import types::*;
+
+#[test(tb_riscv_tests)]
+module tb_riscv_tests {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    var imem_addr : UIntX   ;
+    var imem_rdata: Inst    ;
+    var dmem_addr : UIntX   ;
+    var dmem_rdata: UIntX   ;
+    var dmem_wdata: UIntX   ;
+    var dmem_wmask: logic<8>;
+    var dmem_read : logic   ;
+    var dmem_write: logic   ;
+    var halted    : logic   ;
+
+    var imem: Inst [16384];
+
+    #[allow(multiple_assign)]
+    var dmem: UIntX [8192];
+
+    var result: UIntX;
+
+    inst u_core: Core (
+        clk       : clk       ,
+        rst       : rst       ,
+        imem_addr : imem_addr ,
+        imem_rdata: imem_rdata,
+        dmem_addr : dmem_addr ,
+        dmem_rdata: dmem_rdata,
+        dmem_wdata: dmem_wdata,
+        dmem_wmask: dmem_wmask,
+        dmem_read : dmem_read ,
+        dmem_write: dmem_write,
+        halted    : halted    ,
+    );
+
+    assign imem_rdata = imem[imem_addr[15:2]];
+    assign dmem_rdata = dmem[dmem_addr[15:3]];
+
+    always_ff (clk) {
+        if rst && dmem_write {
+            if dmem_addr != 64'h10000000 && dmem_addr[63:16] == 0 {
+                for i in 0..8 {
+                    if dmem_wmask[i] {
+                        dmem[dmem_addr[15:3]][i * 8+:8] = dmem_wdata[i * 8+:8];
+                    }
+                }
+            }
+        }
+    }
+
+    always_ff (clk, rst) {
+        if_reset {
+            result = 0;
+        } else {
+            if dmem_write && dmem_addr == 64'h10000000 && dmem_wmask == 8'hff {
+                result = dmem_wdata;
+            }
+        }
+    }
+
+    initial {
+        $readmemh("tests/build/current.imem.hex", imem);
+        $readmemh("tests/build/current.dmem.hex", dmem);
+
+        rst.assert();
+
+        for _i in 0..10000 {
+            clk.next(1);
+
+            if halted {
+                break;
+            }
+        }
+
+        $display("PC: %h", imem_addr);
+        $display("Result: %d", result);
+
+        if result == 1 && halted {
+            $display("PASS");
+        } else {
+            if result >: 1 {
+                $display("FAIL: test %d", result >> 1);
+            } else {
+                $display("Unexpected halt or timeout");
+            }
+        }
+
+        $assert(halted == 1);
+        $assert(result == 1);
+        $finish();
+    }
+}

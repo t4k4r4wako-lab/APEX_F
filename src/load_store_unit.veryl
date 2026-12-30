@@ -1,0 +1,64 @@
+import types::*;
+import corectrl::*;
+
+module LoadStoreUnit (
+    addr        : input UIntX  ,
+    store_data  : input UIntX  ,
+    mem_rdata   : input UIntX  ,
+    mem_size    : input MemSize,
+    mem_unsigned: input logic  ,
+
+    mem_addr  : output UIntX   ,
+    mem_wdata : output UIntX   ,
+    mem_wmask : output logic<8>,
+    load_data : output UIntX   ,
+    misaligned: output logic   ,
+) {
+    let offset: logic<3> = addr[2:0];
+    let shift : logic<6> = {offset, 3'b000};
+
+    let shifted_rdata: UIntX = mem_rdata >> shift;
+
+    assign mem_addr  = {addr[63:3], 3'b000};
+    assign mem_wdata = store_data << shift;
+
+    always_comb {
+        mem_wmask  = 0;
+        load_data  = 0;
+        misaligned = 0;
+
+        case mem_size {
+            MemSize::BYTE: {
+                mem_wmask = 8'b00000001 << offset;
+                load_data = if mem_unsigned ? {56'b0, shifted_rdata[7:0]} : {shifted_rdata[7] repeat 56, shifted_rdata[7:0]};
+            }
+
+            MemSize::HALF: {
+                mem_wmask  = 8'b00000011 << offset;
+                load_data  = if mem_unsigned ? {48'b0, shifted_rdata[15:0]} : {shifted_rdata[15] repeat 48, shifted_rdata[15:0]};
+                misaligned = addr[0] != 0;
+            }
+
+            MemSize::WORD: {
+                mem_wmask  = 8'b00001111 << offset;
+                load_data  = if mem_unsigned ? {32'b0, shifted_rdata[31:0]} : {shifted_rdata[31] repeat 32, shifted_rdata[31:0]};
+                misaligned = addr[1:0] != 0;
+            }
+
+            MemSize::DWORD: {
+                mem_wmask  = 8'b11111111;
+                load_data  = shifted_rdata;
+                misaligned = addr[2:0] != 0;
+            }
+
+            default: {
+                misaligned = 1;
+            }
+        }
+
+        if misaligned {
+            mem_wmask = 0;
+            load_data = 0;
+        }
+    }
+}

@@ -1,0 +1,6 @@
+package core_config {
+    const XLEN          : u32 = 64;
+    const REG_COUNT     : u32 = 32;
+    const REG_ADDR_WIDTH: u32 = 5;
+    const ILEN          : u32 = 32;
+}
