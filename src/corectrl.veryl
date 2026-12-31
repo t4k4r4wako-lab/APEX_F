@@ -46,6 +46,7 @@ package corectrl {
         ALU,
         MEM,
         PC4,
+        CYCLE,
     }
 
     enum AluOp: logic<4> {
@@ -76,6 +77,9 @@ package corectrl {
         mem_read    : logic,
         mem_write   : logic,
         mem_unsigned: logic,
+        uses_rs1    : logic,
+        uses_rs2    : logic,
         illegal     : logic,
     }
+
 }

@@ -19,12 +19,23 @@ clear_bss:
 
 boot:
     call main
-
     li t0, 0x10000000
-    addi a0, a0, 1
-    sd a0, 0(t0)
+drain:
+    lbu t1, 5(t0)
+    andi t1, t1, 0x40
+    beqz t1, drain
 
-    ebreak
+    li t0, 0x100000
+    beqz a0, pass
+    slli t1, a0, 16
+    li t2, 0x3333
+    or t1, t1, t2
+    sw t1, 0(t0)
+    j halt
+
+pass:
+    li t1, 0x5555
+    sh t1, 0(t0)
 
 halt:
     j halt

@@ -19,7 +19,7 @@ module LoadStoreUnit (
 
     let shifted_rdata: UIntX = mem_rdata >> shift;
 
-    assign mem_addr  = {addr[63:3], 3'b000};
+    assign mem_addr  = addr;
     assign mem_wdata = store_data << shift;
 
     always_comb {

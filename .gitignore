@@ -10,5 +10,31 @@ obj_dir/
 # RISC-V tests output
 /tests/build/
 
-#vscode
+#Vscode
 .vscode/
+
+#Others
+memo.md
+.docs/
+
+#agent
+.agents/
+.aws/
+.codex/
+
+# Generated simulation and FPGA artifacts
+*.log
+*.rpt
+*.jou
+*.bin
+*.binx
+*.elf
+*.fs
+*.db
+*.tr
+*.timing_paths
+*.vcd
+*.fst
+*.o
+*.a
+*.tmp

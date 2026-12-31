@@ -1,5 +1,4 @@
 import argparse
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -72,11 +71,9 @@ def run_test(source):
             log.append("Memory image exceeds 64 KiB")
             return "BUILD_ERROR"
 
-        for suffix in ["imem", "dmem"]:
-            shutil.copyfile(
-                BUILD / f"{name}.{suffix}.hex",
-                BUILD / f"current.{suffix}.hex",
-            )
+        (BUILD / "current.ram.hex").write_text(
+            (BUILD / f"{name}.ram.hex").read_text()
+        )
 
         # Keep the RV64UI regression isolated from other project testbenches.
         result = run(["veryl", "test", "-t", "tb_riscv_tests"])

@@ -18,16 +18,17 @@
 #define RVTEST_CODE_END
 
 #define RVTEST_PASS     \
-    li x29, 1;          \
-    li x30, 0x10000000; \
-    sd x29, 0(x30);     \
+    li x29, 0x5555;       \
+    li x30, 0x100000;     \
+    sh x29, 0(x30);       \
     ebreak;
 
 #define RVTEST_FAIL       \
-    slli x29, TESTNUM, 1; \
-    ori x29, x29, 1;      \
-    li x30, 0x10000000;   \
-    sd x29, 0(x30);       \
+    li x29, 0x3333;        \
+    slli x30, TESTNUM, 16; \
+    or x29, x29, x30;      \
+    li x30, 0x100000;      \
+    sw x29, 0(x30);        \
     ebreak;
 
 #define RVTEST_DATA_BEGIN   \

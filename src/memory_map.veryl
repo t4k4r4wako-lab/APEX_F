@@ -1,0 +1,15 @@
+//メモリマップはQEMUを参考にする
+
+package memory_map {
+    const MASK_ROM_BASE: u64 = 64'h0000_0000_0000_1000;
+    const MASK_ROM_SIZE: u64 = 64'h0000_0000_0000_F000;
+
+    const TEST_FINISHER_BASE: u64 = 64'h0000_0000_0010_0000;
+    const TEST_FINISHER_SIZE: u64 = 64'h0000_0000_0000_1000;
+
+    const UART0_BASE: u64 = 64'h0000_0000_1000_0000;
+    const UART0_SIZE: u64 = 64'h0000_0000_0000_0100;
+
+    const DRAM_BASE        : u64 = 64'h0000_0000_8000_0000;
+    const DRAM_DEFAULT_SIZE: u64 = 64'h0000_0000_0001_0000;
+}

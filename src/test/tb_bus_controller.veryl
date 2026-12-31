@@ -1,0 +1,264 @@
+import types::*;
+import memory_map::*;
+
+#[test(tb_bus_controller)]
+module tb_bus_controller {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    var inst_addr : UIntX;
+    var inst_ren  : logic;
+    var inst_rdata: Inst;
+    var inst_fault: logic;
+
+    var data_addr     : UIntX;
+    var data_ren      : logic;
+    var data_wen      : logic;
+    var data_wdata    : UIntX;
+    var data_wmask    : logic<8>;
+    var data_rdata    : UIntX;
+    var data_fault    : logic;
+    var data_req_fault: logic;
+
+    var ram_inst_rdata: UIntX;
+    var ram_inst_addr : UIntX;
+    var ram_inst_ren  : logic;
+    var ram_data_rdata: UIntX;
+    var ram_data_addr : UIntX;
+    var ram_data_ren  : logic;
+    var ram_data_wen  : logic;
+    var ram_data_wdata: UIntX;
+    var ram_data_wmask: logic<8>;
+
+    var rom_inst_rdata: UIntX;
+    var rom_inst_addr : UIntX;
+    var rom_inst_ren  : logic;
+    var rom_data_rdata: UIntX;
+    var rom_data_addr : UIntX;
+    var rom_data_ren  : logic;
+
+    var uart_rdata: UIntX;
+    var uart_addr : UIntX;
+    var uart_ren  : logic;
+    var uart_wen  : logic;
+    var uart_wdata: UIntX;
+    var uart_wmask: logic<8>;
+
+    var finisher_rdata: UIntX;
+    var finisher_addr : UIntX;
+    var finisher_ren  : logic;
+    var finisher_wen  : logic;
+    var finisher_wdata: UIntX;
+    var finisher_wmask: logic<8>;
+
+    inst u_bus: BusController #(
+        RAM_DEPTH        : 8,
+        DRAM_LOGICAL_SIZE: 128,
+    ) (
+        clk: clk,
+        rst: rst,
+
+        inst_fault : inst_fault ,
+        inst_addr  : inst_addr  ,
+        inst_ren   : inst_ren   ,
+        inst_rdata : inst_rdata ,
+
+        data_fault    : data_fault    ,
+        data_req_fault: data_req_fault,
+        data_addr     : data_addr     ,
+        data_ren      : data_ren      ,
+        data_wen      : data_wen      ,
+        data_wdata    : data_wdata    ,
+        data_wmask    : data_wmask    ,
+        data_rdata    : data_rdata    ,
+
+        ram_inst_rdata: ram_inst_rdata,
+        ram_inst_addr : ram_inst_addr ,
+        ram_inst_ren  : ram_inst_ren  ,
+        ram_data_rdata: ram_data_rdata,
+        ram_data_addr : ram_data_addr ,
+        ram_data_ren  : ram_data_ren  ,
+        ram_data_wen  : ram_data_wen  ,
+        ram_data_wdata: ram_data_wdata,
+        ram_data_wmask: ram_data_wmask,
+
+        rom_inst_rdata: rom_inst_rdata,
+        rom_inst_addr : rom_inst_addr ,
+        rom_inst_ren  : rom_inst_ren  ,
+        rom_data_rdata: rom_data_rdata,
+        rom_data_addr : rom_data_addr ,
+        rom_data_ren  : rom_data_ren  ,
+
+        uart_rdata: uart_rdata,
+        uart_addr : uart_addr ,
+        uart_ren  : uart_ren  ,
+        uart_wen  : uart_wen  ,
+        uart_wdata: uart_wdata,
+        uart_wmask: uart_wmask,
+
+        finisher_rdata: finisher_rdata,
+        finisher_addr : finisher_addr ,
+        finisher_ren  : finisher_ren  ,
+        finisher_wen  : finisher_wen  ,
+        finisher_wdata: finisher_wdata,
+        finisher_wmask: finisher_wmask,
+    );
+
+    initial {
+        inst_addr = 0;
+        inst_ren = 0;
+        data_addr = 0;
+        data_ren = 0;
+        data_wen = 0;
+        data_wdata = 0;
+        data_wmask = 0;
+        ram_inst_rdata = 64'h1122_3344_AABB_CCDD;
+        ram_data_rdata = 64'h1111_1111_1111_1111;
+        rom_inst_rdata = 64'h0102_0304_A1A2_A3A4;
+        rom_data_rdata = 64'h2222_2222_2222_2222;
+        uart_rdata = 64'h3333_3333_3333_3333;
+        finisher_rdata = 64'h4444_4444_4444_4444;
+        rst.assert();
+        clk.next(1);
+
+        // Instruction low and high halves are selected from the same sync word.
+        inst_ren = 1;
+        inst_addr = MASK_ROM_BASE;
+        data_ren = 1;
+        data_addr = DRAM_BASE;
+        clk.next(1);
+        $assert(inst_fault == 0);
+        $assert(inst_rdata == 32'hA1A2_A3A4);
+        $assert(rom_inst_ren == 1);
+        $assert(data_fault == 0);
+        $assert(data_rdata == 64'h1111_1111_1111_1111);
+        $assert(ram_data_addr == 0);
+        $assert(ram_data_ren == 1);
+
+        inst_addr = MASK_ROM_BASE + 4;
+        data_addr = UART0_BASE + 7;
+        data_ren = 1;
+        clk.next(1);
+        $assert(inst_rdata == 32'h0102_0304);
+        $assert(uart_ren == 1);
+        $assert(uart_addr == 7);
+        $assert(data_rdata == 64'h3333_3333_3333_3333);
+
+        // With no request, registered select and response remain paired.
+        inst_ren = 0;
+        inst_addr = 64'h6000_0000;
+        data_ren = 0;
+        data_addr = DRAM_BASE;
+        clk.next(1);
+        $assert(inst_fault == 0);
+        $assert(inst_rdata == 32'h0102_0304);
+        $assert(data_fault == 0);
+        $assert(data_rdata == 64'h3333_3333_3333_3333);
+
+        // ROM map end is exclusive; unaligned instruction addresses fault.
+        inst_ren = 1;
+        inst_addr = MASK_ROM_BASE + MASK_ROM_SIZE - 4;
+        clk.next(1);
+        $assert(inst_fault == 0);
+        inst_addr = MASK_ROM_BASE + MASK_ROM_SIZE;
+        clk.next(1);
+        $assert(inst_fault == 1);
+        $assert(rom_inst_ren == 0);
+        inst_addr = DRAM_BASE + 1;
+        clk.next(1);
+        $assert(inst_fault == 1);
+        $assert(ram_inst_ren == 0);
+
+        // Physical RAM ends at 64 bytes although its logical window is 128 bytes.
+        inst_addr = DRAM_BASE + 60;
+        clk.next(1);
+        $assert(inst_fault == 0);
+        $assert(ram_inst_addr == 60);
+        inst_addr = DRAM_BASE + 64;
+        clk.next(1);
+        $assert(inst_fault == 1);
+        $assert(ram_inst_ren == 0);
+
+        data_ren = 1;
+        data_addr = DRAM_BASE + 63;
+        clk.next(1);
+        $assert(data_fault == 0);
+        $assert(ram_data_addr == 63);
+        data_addr = DRAM_BASE + 64;
+        clk.next(1);
+        $assert(data_fault == 1);
+        $assert(data_req_fault == 1);
+        $assert(ram_data_ren == 0);
+
+        // ROM writes and all unassigned addresses fault without strobes.
+        data_ren = 0;
+        data_wen = 1;
+        data_addr = MASK_ROM_BASE;
+        data_wdata = 64'hDEAD_BEEF_CAFE_BABE;
+        data_wmask = 8'hFF;
+        $assert(data_req_fault == 1);
+        $assert(rom_data_ren == 0);
+        clk.next(1);
+        $assert(data_fault == 1);
+        $assert(ram_data_wen == 0);
+        $assert(uart_wen == 0);
+        $assert(finisher_wen == 0);
+
+        data_addr = 64'h6000_0000;
+        $assert(data_req_fault == 1);
+        clk.next(1);
+        $assert(data_fault == 1);
+        $assert(ram_data_ren == 0);
+        $assert(ram_data_wen == 0);
+        $assert(rom_data_ren == 0);
+        $assert(uart_wen == 0);
+        $assert(finisher_wen == 0);
+
+        // UART offsets retain their byte lane; offsets 0..7 are valid.
+        data_wen = 0;
+        data_ren = 1;
+        data_addr = UART0_BASE;
+        clk.next(1);
+        $assert(data_fault == 0);
+        $assert(uart_addr == 0);
+        $assert(data_rdata == 64'h3333_3333_3333_3333);
+        data_addr = UART0_BASE + 8;
+        clk.next(1);
+        $assert(data_fault == 1);
+        $assert(uart_ren == 0);
+
+        data_ren = 0;
+        data_wen = 1;
+        data_addr = UART0_BASE + 7;
+        data_wmask = 8'h80;
+        clk.next(1);
+        $assert(data_fault == 0);
+        $assert(uart_wen == 1);
+        $assert(uart_addr == 7);
+        $assert(uart_wmask == 8'h80);
+        data_wmask = 8'h01;
+        $assert(data_req_fault == 1);
+        clk.next(1);
+        $assert(data_fault == 1);
+        $assert(uart_wen == 0);
+
+        // The finisher is a single 32-bit register at exactly offset zero.
+        data_addr = TEST_FINISHER_BASE;
+        data_wmask = 8'h03;
+        clk.next(1);
+        $assert(data_fault == 0);
+        $assert(finisher_wen == 1);
+        data_wmask = 8'h01;
+        $assert(data_req_fault == 1);
+        clk.next(1);
+        $assert(data_fault == 1);
+        $assert(finisher_wen == 0);
+        data_wmask = 8'h03;
+        data_addr = TEST_FINISHER_BASE + 8;
+        $assert(data_req_fault == 1);
+        clk.next(1);
+        $assert(finisher_wen == 0);
+
+        $finish();
+    }
+}

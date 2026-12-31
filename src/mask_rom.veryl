@@ -1,0 +1,37 @@
+import types::*;
+import memory_map::*;
+
+module MaskRom (
+    clk       : input  clock,
+    inst_ren  : input  logic,
+    inst_addr : input  UIntX,
+    inst_rdata: output UIntX,
+    data_ren  : input  logic,
+    data_addr : input  UIntX,
+    data_rdata: output UIntX,
+) {
+    var inst_word: UIntX;
+    var data_word: UIntX;
+
+    always_comb {
+        inst_word = 0;
+        data_word = 0;
+
+        if inst_addr <: 64'h10 {
+            inst_word = if inst_addr[3] ? 64'h0000_0000_0002_8067 : 64'h01F2_9293_0010_0293;
+        }
+
+        if data_addr <: 64'h10 {
+            data_word = if data_addr[3] ? 64'h0000_0000_0002_8067 : 64'h01F2_9293_0010_0293;
+        }
+    }
+
+    always_ff (clk) {
+        if inst_ren {
+            inst_rdata = inst_word;
+        }
+        if data_ren {
+            data_rdata = data_word;
+        }
+    }
+}

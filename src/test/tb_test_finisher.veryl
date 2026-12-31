@@ -1,0 +1,82 @@
+import types::*;
+
+#[test(tb_test_finisher)]
+module tb_test_finisher {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    var addr     : UIntX;
+    var ren      : logic;
+    var wen      : logic;
+    var wdata    : UIntX;
+    var wmask    : logic<8>;
+    var rdata    : UIntX;
+    var done     : logic;
+    var failed   : logic;
+    var exit_code: logic<16>;
+
+    inst u_finisher: TestFinisher (
+        clk      : clk       ,
+        rst      : rst       ,
+        addr     : addr      ,
+        ren      : ren       ,
+        wen      : wen       ,
+        wdata    : wdata     ,
+        wmask    : wmask     ,
+        rdata    : rdata     ,
+        done     : done      ,
+        failed   : failed    ,
+        exit_code: exit_code ,
+    );
+
+    initial {
+        addr = 0;
+        ren = 0;
+        wen = 0;
+        wdata = 0;
+        wmask = 0;
+        rst.assert();
+        clk.next(1);
+        $assert(done == 0);
+        $assert(failed == 0);
+        $assert(exit_code == 0);
+
+        // Incorrect address and mask must not change the held result.
+        wen = 1;
+        addr = 4;
+        wdata = 64'h0000_0000_0000_5555;
+        wmask = 8'h03;
+        clk.next(1);
+        $assert(done == 0);
+        addr = 0;
+        wmask = 8'h01;
+        clk.next(1);
+        $assert(done == 0);
+
+        // QEMU's pass value is 0x5555.
+        wmask = 8'h03;
+        clk.next(1);
+        clk.next(1);
+        $assert(done == 1);
+        $assert(failed == 0);
+        $assert(exit_code == 0);
+        $assert(rdata[0] == 1);
+
+        // The result stays latched until reset or another valid finish write.
+        wen = 0;
+        clk.next(1);
+        $assert(done == 1);
+        $assert(failed == 0);
+
+        // The low half selects failure and the upper half is its exit code.
+        wen = 1;
+        wdata = 64'h0000_0000_002A_3333;
+        wmask = 8'h0F;
+        clk.next(1);
+        $assert(done == 1);
+        $assert(failed == 1);
+        $assert(exit_code == 16'h002A);
+        $assert(rdata[31:16] == 16'h002A);
+        $finish();
+    }
+}

@@ -1,0 +1,37 @@
+import types::*;
+
+module TestFinisher (
+    clk      : input  clock    ,
+    rst      : input  reset    ,
+    addr     : input  UIntX    ,
+    ren      : input  logic    ,
+    wen      : input  logic    ,
+    wdata    : input  UIntX    ,
+    wmask    : input  logic<8> ,
+    rdata    : output UIntX    ,
+    done     : output logic    ,
+    failed   : output logic    ,
+    exit_code: output logic<16>,
+) {
+    always_ff (clk, rst) {
+        if_reset {
+            done      = 0;
+            failed    = 0;
+            exit_code = 0;
+        } else {
+            if wen && addr == 0 && wmask[1:0] == 2'b11 {
+                if wdata[15:0] == 16'h5555 {
+                    done      = 1;
+                    failed    = 0;
+                    exit_code = 0;
+                } else if wdata[15:0] == 16'h3333 {
+                    done      = 1;
+                    failed    = 1;
+                    exit_code = if wmask[3:2] == 2'b11 ? wdata[31:16] : 0;
+                }
+            }
+        }
+    }
+
+    assign rdata = {32'b0, exit_code, 14'b0, failed, done};
+}

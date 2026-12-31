@@ -1,49 +1,200 @@
 import types::*;
+import memory_map::*;
 
-module Top (
-    clk   : input  clock,
-    rst   : input  reset,
-    halted: output logic,
+module Top #(
+    param RAM_DEPTH        : u32    = 8192             ,
+    param DRAM_LOGICAL_SIZE: u64    = DRAM_DEFAULT_SIZE,
+    param RAM_INIT_FILE    : string = ""               ,
+    param CLOCK_HZ         : u32    = 50_000_000       ,
+    param UART_BAUD        : u32    = 115_200          ,
+) (
+    clk           : input  clock    ,
+    rst           : input  reset    ,
+    halted        : output logic    ,
+    uart_tx       : output logic    ,
+    uart_tx_valid : output logic    ,
+    uart_tx_data  : output logic<8> ,
+    test_done     : output logic    ,
+    test_failed   : output logic    ,
+    test_exit_code: output logic<16>,
+    retired_event : output logic    ,
+    stall_event   : output logic    ,
+    flush_event   : output logic    ,
 ) {
-    var imem_addr : UIntX;
-    var imem_rdata: Inst ;
+    var core_halted: logic;
 
-    var dmem_addr : UIntX   ;
-    var dmem_rdata: UIntX   ;
-    var dmem_wdata: UIntX   ;
-    var dmem_wmask: logic<8>;
-    var dmem_read : logic   ;
-    var dmem_write: logic   ;
+    var core_inst_addr : UIntX;
+    var core_inst_ren  : logic;
+    var core_inst_rdata: Inst ;
+    var core_inst_fault: logic;
+
+    var core_data_addr     : UIntX   ;
+    var core_data_ren      : logic   ;
+    var core_data_wen      : logic   ;
+    var core_data_wdata    : UIntX   ;
+    var core_data_wmask    : logic<8>;
+    var core_data_rdata    : UIntX   ;
+    var core_data_fault    : logic   ;
+    var core_data_req_fault: logic   ;
+
+    var ram_inst_addr : UIntX   ;
+    var ram_inst_ren  : logic   ;
+    var ram_inst_rdata: UIntX   ;
+    var ram_data_addr : UIntX   ;
+    var ram_data_ren  : logic   ;
+    var ram_data_wen  : logic   ;
+    var ram_data_wdata: UIntX   ;
+    var ram_data_wmask: logic<8>;
+    var ram_data_rdata: UIntX   ;
+
+    var rom_inst_addr : UIntX;
+    var rom_inst_ren  : logic;
+    var rom_inst_rdata: UIntX;
+    var rom_data_addr : UIntX;
+    var rom_data_ren  : logic;
+    var rom_data_rdata: UIntX;
+
+    var uart_addr : UIntX   ;
+    var uart_ren  : logic   ;
+    var uart_wen  : logic   ;
+    var uart_wdata: UIntX   ;
+    var uart_wmask: logic<8>;
+    var uart_rdata: UIntX   ;
+
+    var finisher_addr : UIntX   ;
+    var finisher_ren  : logic   ;
+    var finisher_wen  : logic   ;
+    var finisher_wdata: UIntX   ;
+    var finisher_wmask: logic<8>;
+    var finisher_rdata: UIntX   ;
+    var finisher_done : logic   ;
 
     inst u_core: Core (
-        clk       : clk       ,
-        rst       : rst       ,
-        imem_addr : imem_addr ,
-        imem_rdata: imem_rdata,
-        dmem_addr : dmem_addr ,
-        dmem_rdata: dmem_rdata,
-        dmem_wdata: dmem_wdata,
-        dmem_wmask: dmem_wmask,
-        dmem_read : dmem_read ,
-        dmem_write: dmem_write,
-        halted    : halted    ,
+        retired_event                      ,
+        stall_event                        ,
+        flush_event                        ,
+        clk           : clk                ,
+        rst           : rst                ,
+        stop          : finisher_done      ,
+        inst_addr     : core_inst_addr     ,
+        inst_ren      : core_inst_ren      ,
+        inst_rdata    : core_inst_rdata    ,
+        inst_fault    : core_inst_fault    ,
+        data_addr     : core_data_addr     ,
+        data_ren      : core_data_ren      ,
+        data_wen      : core_data_wen      ,
+        data_wdata    : core_data_wdata    ,
+        data_wmask    : core_data_wmask    ,
+        data_rdata    : core_data_rdata    ,
+        data_fault    : core_data_fault    ,
+        data_req_fault: core_data_req_fault,
+        halted        : core_halted        ,
     );
 
-    inst u_imem: InstructionMemory #(
-        DEPTH: 1024,
+    inst u_bus: BusController #(
+        RAM_DEPTH        : RAM_DEPTH        ,
+        DRAM_LOGICAL_SIZE: DRAM_LOGICAL_SIZE,
     ) (
-        addr : imem_addr ,
-        rdata: imem_rdata,
+        clk           : clk                ,
+        rst           : rst                ,
+        inst_fault    : core_inst_fault    ,
+        inst_addr     : core_inst_addr     ,
+        inst_ren      : core_inst_ren      ,
+        inst_rdata    : core_inst_rdata    ,
+        data_fault    : core_data_fault    ,
+        data_req_fault: core_data_req_fault,
+        data_addr     : core_data_addr     ,
+        data_ren      : core_data_ren      ,
+        data_wen      : core_data_wen      ,
+        data_wdata    : core_data_wdata    ,
+        data_wmask    : core_data_wmask    ,
+        data_rdata    : core_data_rdata    ,
+        ram_inst_rdata: ram_inst_rdata     ,
+        ram_inst_addr : ram_inst_addr      ,
+        ram_inst_ren  : ram_inst_ren       ,
+        ram_data_rdata: ram_data_rdata     ,
+        ram_data_addr : ram_data_addr      ,
+        ram_data_ren  : ram_data_ren       ,
+        ram_data_wen  : ram_data_wen       ,
+        ram_data_wdata: ram_data_wdata     ,
+        ram_data_wmask: ram_data_wmask     ,
+        rom_inst_rdata: rom_inst_rdata     ,
+        rom_inst_addr : rom_inst_addr      ,
+        rom_inst_ren  : rom_inst_ren       ,
+        rom_data_rdata: rom_data_rdata     ,
+        rom_data_addr : rom_data_addr      ,
+        rom_data_ren  : rom_data_ren       ,
+        uart_rdata    : uart_rdata         ,
+        uart_addr     : uart_addr          ,
+        uart_ren      : uart_ren           ,
+        uart_wen      : uart_wen           ,
+        uart_wdata    : uart_wdata         ,
+        uart_wmask    : uart_wmask         ,
+        finisher_rdata: finisher_rdata     ,
+        finisher_addr : finisher_addr      ,
+        finisher_ren  : finisher_ren       ,
+        finisher_wen  : finisher_wen       ,
+        finisher_wdata: finisher_wdata     ,
+        finisher_wmask: finisher_wmask     ,
     );
 
-    inst u_dmem: DataMemory #(
-        DEPTH: 1024,
+    inst u_ram: Memory #(
+        DEPTH    : RAM_DEPTH    ,
+        INIT_FILE: RAM_INIT_FILE,
     ) (
-        clk  : clk       ,
-        addr : dmem_addr ,
-        wen  : dmem_write,
-        wdata: dmem_wdata,
-        wmask: dmem_wmask,
-        rdata: dmem_rdata,
+        clk     : clk           ,
+        p1_ren  : ram_inst_ren  ,
+        p1_addr : ram_inst_addr ,
+        p1_rdata: ram_inst_rdata,
+        p2_addr : ram_data_addr ,
+        p2_ren  : ram_data_ren  ,
+        p2_wen  : ram_data_wen  ,
+        p2_wdata: ram_data_wdata,
+        p2_wmask: ram_data_wmask,
+        p2_rdata: ram_data_rdata,
     );
+
+    inst u_rom: MaskRom (
+        clk       : clk           ,
+        inst_ren  : rom_inst_ren  ,
+        inst_addr : rom_inst_addr ,
+        inst_rdata: rom_inst_rdata,
+        data_ren  : rom_data_ren  ,
+        data_addr : rom_data_addr ,
+        data_rdata: rom_data_rdata,
+    );
+
+    inst u_uart: Uart16550 #(
+        CLOCK_HZ    : CLOCK_HZ ,
+        DEFAULT_BAUD: UART_BAUD,
+    ) (
+        clk             : clk          ,
+        rst             : rst          ,
+        addr            : uart_addr    ,
+        ren             : uart_ren     ,
+        wen             : uart_wen     ,
+        wdata           : uart_wdata   ,
+        wmask           : uart_wmask   ,
+        rdata           : uart_rdata   ,
+        tx              : uart_tx      ,
+        tx_observe_valid: uart_tx_valid,
+        tx_observe_data : uart_tx_data ,
+    );
+
+    inst u_finisher: TestFinisher (
+        clk      : clk           ,
+        rst      : rst           ,
+        addr     : finisher_addr ,
+        ren      : finisher_ren  ,
+        wen      : finisher_wen  ,
+        wdata    : finisher_wdata,
+        wmask    : finisher_wmask,
+        rdata    : finisher_rdata,
+        done     : finisher_done ,
+        failed   : test_failed   ,
+        exit_code: test_exit_code,
+    );
+
+    assign test_done = finisher_done;
+    assign halted    = core_halted || finisher_done;
 }

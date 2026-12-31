@@ -1,10 +1,11 @@
-/* APEX_F MMIO, timer and minimal formatter port. */
+/* UART output and the read-only cycle counter used by CoreMark. */
 #include <stdarg.h>
 #include "coremark.h"
 #include "core_portme.h"
 
-#define MMIO_CONSOLE ((volatile uint8_t *)0x10000008u)
-#define MMIO_CYCLES  ((volatile uint64_t *)0x10000010u)
+#define UART_THR ((volatile uint8_t *)0x10000000u)
+#define UART_LSR ((volatile uint8_t *)0x10000005u)
+#define CPU_HZ 50000000u
 
 #if VALIDATION_RUN
 volatile ee_s32 seed1_volatile = 0x3415;
@@ -30,7 +31,16 @@ static CORETIMETYPE stop_cycles;
 
 static void putchar_mmio(char c)
 {
-    *MMIO_CONSOLE = (uint8_t)c;
+    while ((*UART_LSR & 0x20u) == 0) {
+    }
+    *UART_THR = (uint8_t)c;
+}
+
+static CORETIMETYPE read_cycle_counter(void)
+{
+    CORETIMETYPE value;
+    __asm__ volatile ("rdcycle %0" : "=r" (value));
+    return value;
 }
 
 static void print_unsigned(uint64_t value, unsigned base, unsigned width,
@@ -131,12 +141,12 @@ int ee_printf(const char *fmt, ...)
 
 void start_time(void)
 {
-    start_cycles = *MMIO_CYCLES;
+    start_cycles = read_cycle_counter();
 }
 
 void stop_time(void)
 {
-    stop_cycles = *MMIO_CYCLES;
+    stop_cycles = read_cycle_counter();
 }
 
 CORE_TICKS get_time(void)
@@ -144,11 +154,9 @@ CORE_TICKS get_time(void)
     return stop_cycles - start_cycles;
 }
 
-/* Treat the cycle counter as a 1 MHz reference for the required duration
- * diagnostic. Reported throughput is independently calculated from cycles. */
 secs_ret time_in_secs(CORE_TICKS ticks)
 {
-    return (secs_ret)(ticks / 1000000u);
+    return (secs_ret)(ticks / CPU_HZ);
 }
 
 void portable_init(core_portable *p, int *argc, char *argv[])

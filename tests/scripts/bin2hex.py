@@ -1,17 +1,22 @@
 import sys
 from pathlib import Path
 
-src = Path(sys.argv[1])
-data = src.read_bytes()
 
-for width, suffix in [(4, "imem"), (8, "dmem")]:
-    padded = data + bytes((-len(data)) % width)
+def main():
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: bin2hex.py <binary>")
+
+    source = Path(sys.argv[1])
+    data = source.read_bytes()
+    data += bytes((-len(data)) % 8)
 
     words = [
-        f"{int.from_bytes(padded[i:i + width], 'little'):0{width * 2}x}"
-        for i in range(0, len(padded), width)
+        f"{int.from_bytes(data[offset:offset + 8], 'little'):016x}"
+        for offset in range(0, len(data), 8)
     ]
 
-    src.with_suffix(f".{suffix}.hex").write_text(
-        "\n".join(words) + "\n"
-    )
+    source.with_suffix(".ram.hex").write_text("\n".join(words) + "\n")
+
+
+if __name__ == "__main__":
+    main()

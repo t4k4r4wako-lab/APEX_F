@@ -12,10 +12,12 @@ TEST_LOGS := $(TEST_BUILD)/logs
 COREMARK_SCRIPT := tests/scripts/run_coremark.py
 ITERATIONS ?= 1
 
-.PHONY: all setup check fmt build test log list coremark clean help
+.PHONY: all setup check fmt build test unit soc-test log list coremark clean help
 
 all: check
 	$(MAKE) test
+	$(MAKE) unit
+	$(MAKE) soc-test
 
 setup:
 	git submodule update --init --recursive
@@ -31,6 +33,15 @@ build:
 
 test:
 	$(PYTHON) $(TEST_SCRIPT) $(TEST)
+
+unit:
+	$(VERYl) test -t tb_memory
+	$(VERYl) test -t tb_bus_controller
+	$(VERYl) test -t tb_uart16550
+	$(VERYl) test -t tb_test_finisher
+
+soc-test:
+	$(PYTHON) tests/scripts/run_soc_tests.py
 
 log:
 	@for name in $(TEST); do \
@@ -58,6 +69,8 @@ help:
 	@echo "  make fmt              Format Veryl source"
 	@echo "  make build            Generate SystemVerilog"
 	@echo "  make test             Run all RV64UI tests"
+	@echo "  make unit             Run Memory, bus, UART and finisher tests"
+	@echo "  make soc-test         Run pipeline flush and fault priority tests"
 	@echo "  make test TEST=add    Run selected test"
 	@echo "  make log TEST=add     Show test log"
 	@echo "  make list             List available tests"
@@ -65,3 +78,7 @@ help:
 	@echo "  make coremark ITERATIONS=10"
 	@echo "  make clean            Remove build artifacts"
 	@echo "  make help             Show this message"
+
+.PHONY: gowin
+gowin: build
+	gw_sh fpga/gowin/build.tcl

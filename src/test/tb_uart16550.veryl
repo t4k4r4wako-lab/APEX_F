@@ -1,0 +1,177 @@
+import types::*;
+
+#[test(tb_uart16550)]
+module tb_uart16550 {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    var addr             : UIntX;
+    var ren              : logic;
+    var wen              : logic;
+    var wdata            : UIntX;
+    var wmask            : logic<8>;
+    var rdata            : UIntX;
+    var tx               : logic;
+    var tx_observe_valid : logic;
+    var tx_observe_data  : logic<8>;
+    var observed_count   : u32;
+    var output_bad       : logic;
+
+    inst u_uart: Uart16550 #(
+        CLOCK_HZ    : 160,
+        DEFAULT_BAUD: 10,
+    ) (
+        clk              : clk              ,
+        rst              : rst              ,
+        addr             : addr             ,
+        ren              : ren              ,
+        wen              : wen              ,
+        wdata            : wdata            ,
+        wmask            : wmask            ,
+        rdata            : rdata            ,
+        tx               : tx               ,
+        tx_observe_valid : tx_observe_valid ,
+        tx_observe_data  : tx_observe_data  ,
+    );
+
+    initial {
+        addr = 0;
+        ren = 0;
+        wen = 0;
+        wdata = 0;
+        wmask = 0;
+        observed_count = 0;
+        output_bad = 0;
+        rst.assert();
+        clk.next(1);
+        $assert(tx == 1);
+
+        // DLAB selects the divisor registers at offsets zero and one.
+        wen = 1;
+        addr = 3;
+        wdata = 64'h0000_0000_8000_0000;
+        wmask = 8'h08;
+        clk.next(1);
+        addr = 0;
+        wdata = 64'h0000_0000_0000_0001;
+        wmask = 8'h01;
+        clk.next(1);
+        addr = 1;
+        wdata = 0;
+        wmask = 8'h02;
+        clk.next(1);
+
+        wen = 0;
+        ren = 1;
+        addr = 0;
+        clk.next(1);
+        $assert(rdata[7:0] == 8'h01);
+        addr = 1;
+        clk.next(1);
+        $assert(rdata[15:8] == 8'h00);
+
+        addr = 3;
+        clk.next(1);
+        $assert(rdata[31:24] == 8'h80);
+
+        // Clear DLAB, configure 8N1, IER, FIFO, MCR and scratch register.
+        ren = 0;
+        wen = 1;
+        addr = 3;
+        wdata = 64'h0000_0000_0300_0000;
+        wmask = 8'h08;
+        clk.next(1);
+        addr = 1;
+        wdata = 64'h0000_0000_0000_0500;
+        wmask = 8'h02;
+        clk.next(1);
+        addr = 2;
+        wdata = 64'h0000_0000_0001_0000;
+        wmask = 8'h04;
+        clk.next(1);
+        addr = 4;
+        wdata = 64'h0000_0003_0000_0000;
+        wmask = 8'h10;
+        clk.next(1);
+        addr = 7;
+        wdata = 64'hA500_0000_0000_0000;
+        wmask = 8'h80;
+        clk.next(1);
+
+        wen = 0;
+        ren = 1;
+        addr = 1;
+        clk.next(1);
+        $assert(rdata[15:8] == 8'h05);
+        addr = 2;
+        clk.next(1);
+        $assert(rdata[23:16] == 8'hC1);
+        addr = 4;
+        clk.next(1);
+        $assert(rdata[39:32] == 8'h03);
+        addr = 7;
+        clk.next(1);
+        $assert(rdata[63:56] == 8'hA5);
+        addr = 5;
+        clk.next(1);
+        $assert(rdata[47:40] == 8'h60);
+
+        // A wrong write lane is ignored; the THR requires byte lane zero.
+        ren = 0;
+        wen = 1;
+        addr = 0;
+        wdata = 64'h0000_0000_0000_0058;
+        wmask = 8'h02;
+        clk.next(1);
+        wen = 0;
+        ren = 1;
+        addr = 5;
+        clk.next(1);
+        $assert(rdata[47:40] == 8'h60);
+
+        // Start one character, fill all 16 FIFO entries, then try one more.
+        ren = 0;
+        wen = 1;
+        addr = 0;
+        wdata = 64'h41;
+        wmask = 8'h01;
+        clk.next(1);
+        wen = 0;
+        clk.next(1);
+        wen = 1;
+        for _i in 0..16 {
+            wdata = 64'h42;
+            wmask = 8'h01;
+            clk.next(1);
+        }
+        wdata = 64'h43;
+        clk.next(1);
+        wen = 0;
+        ren = 1;
+        addr = 5;
+        clk.next(1);
+        $assert(rdata[47:40] == 8'h00);
+
+        ren = 0;
+        for _i in 0..4000 {
+            clk.next(1);
+            if tx_observe_valid {
+                if observed_count == 0 {
+                    if tx_observe_data != 8'h41 {
+                        output_bad = 1;
+                    }
+                } else if tx_observe_data != 8'h42 {
+                    output_bad = 1;
+                }
+                observed_count = observed_count + 1;
+                if observed_count == 17 {
+                    break;
+                }
+            }
+        }
+        $assert(observed_count == 17);
+        $assert(output_bad == 0);
+        $assert(tx == 1);
+        $finish();
+    }
+}

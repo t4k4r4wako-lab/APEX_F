@@ -1,0 +1,47 @@
+import types::*;
+
+module Memory #(
+    param DEPTH    : u32    = 1024,
+    param INIT_FILE: string = ""  ,
+) (
+    clk     : input  clock   ,
+    p1_ren  : input  logic   ,
+    p1_addr : input  UIntX   ,
+    p2_addr : input  UIntX   ,
+    p2_ren  : input  logic   ,
+    p2_wen  : input  logic   ,
+    p2_wdata: input  UIntX   ,
+    p2_wmask: input  logic<8>,
+    p1_rdata: output UIntX   ,
+    p2_rdata: output UIntX   ,
+) {
+    const ADDR_WIDTH: u32 = $clog2(DEPTH);
+
+    let p1_index: logic<ADDR_WIDTH> = p1_addr[ADDR_WIDTH + 2:3];
+    let p2_index: logic<ADDR_WIDTH> = p2_addr[ADDR_WIDTH + 2:3];
+
+    #[allow(initial_assign)]
+    var mem: UIntX [DEPTH];
+    initial {
+        if INIT_FILE != "" {
+            $readmemh(INIT_FILE, mem);
+        }
+    }
+    always_ff (clk) {
+        if p1_ren {
+            p1_rdata = mem[p1_index];
+        }
+    }
+    always_ff (clk) {
+        if p2_ren && !p2_wen {
+            p2_rdata = mem[p2_index];
+        }
+    }
+    always_ff (clk) {
+        for lane in 0..8 {
+            if p2_wen && p2_wmask[lane] {
+                mem[p2_index][lane * 8+:8] = p2_wdata[lane * 8+:8];
+            }
+        }
+    }
+}

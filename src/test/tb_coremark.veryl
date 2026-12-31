@@ -5,90 +5,81 @@ module tb_coremark {
     inst clk: $tb::clock_gen;
     inst rst: $tb::reset_gen ( clk );
 
-    var imem_addr : UIntX   ;
-    var imem_rdata: Inst    ;
-    var dmem_addr : UIntX   ;
-    var dmem_rdata: UIntX   ;
-    var dmem_wdata: UIntX   ;
-    var dmem_wmask: logic<8>;
-    var dmem_read : logic   ;
-    var dmem_write: logic   ;
-    var halted    : logic   ;
+    var halted        : logic   ;
+    var uart_tx       : logic   ;
+    var uart_tx_valid : logic   ;
+    var uart_tx_data  : logic<8>;
+    var test_done     : logic   ;
+    var test_failed   : logic   ;
+    var test_exit_code: logic<16>;
+    var cycle_count   : UIntX   ;
 
-    var imem: Inst [16384];
-    #[allow(multiple_assign)]
-    var dmem       : UIntX [8192];
-    var cycle_count: UIntX       ;
-    var exit_value : UIntX       ;
-    var exit_seen  : logic       ;
+    var retired: UIntX;
+    var stalls: UIntX;
+    var redirects: UIntX;
 
-    inst u_core: Core (
-        clk       : clk       ,
-        rst       : rst       ,
-        imem_addr : imem_addr ,
-        imem_rdata: imem_rdata,
-        dmem_addr : dmem_addr ,
-        dmem_rdata: dmem_rdata,
-        dmem_wdata: dmem_wdata,
-        dmem_wmask: dmem_wmask,
-        dmem_read : dmem_read ,
-        dmem_write: dmem_write,
-        halted    : halted    ,
+    var retired_event: logic;
+    var stall_event: logic;
+    var flush_event: logic;
+    inst u_top: Top #(
+        RAM_DEPTH    : 8192,
+        DRAM_LOGICAL_SIZE: 65536,
+        RAM_INIT_FILE: "tests/build/coremark.ram.hex",
+    ) (
+        retired_event, stall_event, flush_event,
+        clk           : clk            ,
+        rst           : rst            ,
+        halted        : halted         ,
+        uart_tx       : uart_tx        ,
+        uart_tx_valid : uart_tx_valid  ,
+        uart_tx_data  : uart_tx_data   ,
+        test_done     : test_done      ,
+        test_failed   : test_failed    ,
+        test_exit_code: test_exit_code ,
     );
-
-    assign imem_rdata = imem[imem_addr[15:2]];
-
-    always_comb {
-        dmem_rdata = 0;
-        if dmem_addr[63:32] == 32'h00000000 && dmem_addr[31:0] == 32'h10000010 {
-            dmem_rdata = cycle_count;
-        } else if dmem_addr[63:16] == 0 {
-            dmem_rdata = dmem[dmem_addr[15:3]];
-        }
-    }
 
     always_ff (clk, rst) {
         if_reset {
             cycle_count = 0;
-            exit_value  = 0;
-            exit_seen   = 0;
+            retired = 0;
+            stalls = 0;
+            redirects = 0;
         } else {
             cycle_count = cycle_count + 1;
-            if dmem_write && dmem_addr == 64'h10000000 {
-                exit_value = dmem_wdata;
-                exit_seen  = 1;
-            } else if dmem_write && dmem_addr == 64'h10000008 {
-                $write("%c", dmem_wdata[7:0]);
-            } else if dmem_write && dmem_addr[63:16] == 0 {
-                for i in 0..8 {
-                    if dmem_wmask[i] {
-                        dmem[dmem_addr[15:3]][i * 8+:8] = dmem_wdata[i * 8+:8];
-                    }
-                }
+            if retired_event {
+                retired = retired + 1;
+            }
+            if stall_event {
+                stalls = stalls + 1;
+            }
+            if flush_event {
+                redirects = redirects + 1;
+            }
+            if uart_tx_valid {
+                $write("%c", uart_tx_data);
             }
         }
     }
 
     initial {
-        $readmemh("tests/build/coremark.imem.hex", imem);
-        $readmemh("tests/build/coremark.dmem.hex", dmem);
         rst.assert();
 
-        for _i in 0..100000000 {
+        for _i in 0..1_000_000_000 {
             clk.next(1);
             if halted {
                 break;
             }
         }
 
-        $display("\nCOREMARK_EXIT: %d", exit_value);
-        $display("COREMARK_EXIT_SEEN: %d", exit_seen);
+        $display("\nCOREMARK_EXIT_SEEN: %d", test_done);
+        $display("COREMARK_FAILED: %d", test_failed);
+        $display("COREMARK_EXIT_CODE: %d", test_exit_code);
         $display("COREMARK_TOTAL_CYCLES: %d", cycle_count);
-        $display("COREMARK_PC: %h", imem_addr);
 
+        $display("RETIRED: %d STALLS: %d FLUSHES: %d", retired + 1, stalls, redirects);
         $assert(halted == 1);
-        $assert(exit_seen == 1);
-        $assert(exit_value == 1);
+        $assert(test_done == 1);
+        $assert(test_failed == 0);
         $finish();
     }
 }

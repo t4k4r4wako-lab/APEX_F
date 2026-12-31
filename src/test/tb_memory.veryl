@@ -1,0 +1,138 @@
+import types::*;
+
+#[test(tb_memory)]
+module tb_memory {
+    inst clk: $tb::clock_gen;
+
+    var p1_ren  : logic;
+    var p1_addr : UIntX;
+    var p1_rdata: UIntX;
+    var p2_ren  : logic;
+    var p2_wen  : logic;
+    var p2_addr : UIntX;
+    var p2_wdata: UIntX;
+    var p2_wmask: logic<8>;
+    var p2_rdata: UIntX;
+    var empty_p1_rdata: UIntX;
+    var empty_p2_rdata: UIntX;
+
+    inst u_memory: Memory #(
+        DEPTH    : 4,
+        INIT_FILE: "tests/data/memory_init.hex",
+    ) (
+        clk     : clk     ,
+        p1_ren  : p1_ren  ,
+        p1_addr : p1_addr ,
+        p1_rdata: p1_rdata,
+        p2_ren  : p2_ren  ,
+        p2_wen  : p2_wen  ,
+        p2_addr : p2_addr ,
+        p2_wdata: p2_wdata,
+        p2_wmask: p2_wmask,
+        p2_rdata: p2_rdata,
+    );
+
+    inst u_empty_memory: Memory #(
+        DEPTH: 4,
+    ) (
+        clk     : clk           ,
+        p1_ren  : p1_ren        ,
+        p1_addr : p1_addr       ,
+        p1_rdata: empty_p1_rdata,
+        p2_ren  : p2_ren        ,
+        p2_wen  : p2_wen        ,
+        p2_addr : p2_addr       ,
+        p2_wdata: p2_wdata      ,
+        p2_wmask: p2_wmask      ,
+        p2_rdata: empty_p2_rdata,
+    );
+
+    initial {
+        p1_ren = 0;
+        p1_addr = 0;
+        p2_ren = 0;
+        p2_wen = 0;
+        p2_addr = 0;
+        p2_wdata = 0;
+        p2_wmask = 0;
+        clk.next(1);
+
+        p1_ren = 1;
+        p1_addr = 0;
+        p2_ren = 1;
+        p2_addr = 8;
+        clk.next(1);
+        $assert(p1_rdata == 64'h0123_4567_89AB_CDEF);
+        $assert(p2_rdata == 64'hFEDC_BA98_7654_3210);
+
+        // Both ports read separate words in the same clock.
+        p1_addr = 8;
+        p2_addr = 0;
+        clk.next(1);
+        $assert(p1_rdata == 64'hFEDC_BA98_7654_3210);
+        $assert(p2_rdata == 64'h0123_4567_89AB_CDEF);
+
+        // Disabled reads hold their outputs while the other port writes.
+        p1_ren = 0;
+        p2_ren = 0;
+        p2_wen = 1;
+        p2_addr = 16;
+        p2_wdata = 64'hA5A5_A5A5_A5A5_A5A5;
+        p2_wmask = 8'hFF;
+        clk.next(1);
+        $assert(p1_rdata == 64'hFEDC_BA98_7654_3210);
+        $assert(p2_rdata == 64'h0123_4567_89AB_CDEF);
+
+        // A same-address read/write returns the old word in RTL simulation.
+        // Hardware collision behavior is device dependent; the CPU never relies on it.
+        p1_ren = 1;
+        p1_addr = 0;
+        p2_addr = 0;
+        p2_wdata = 64'hDEAD_BEEF_CAFE_BABE;
+        p2_wmask = 8'hFF;
+        clk.next(1);
+        $assert(p1_rdata == 64'h0123_4567_89AB_CDEF);
+
+        p2_wen = 0;
+        p2_ren = 1;
+        clk.next(1);
+        $assert(p1_rdata == 64'hDEAD_BEEF_CAFE_BABE);
+        $assert(p2_rdata == 64'hDEAD_BEEF_CAFE_BABE);
+
+        // Update one byte at a time with a different source value per lane.
+        p1_ren = 0;
+        p2_ren = 0;
+        p2_wen = 1;
+        p2_addr = 8;
+        p2_wmask = 8'h01;
+        p2_wdata = 64'h1111_1111_1111_1111;
+        clk.next(1);
+        p2_wmask = 8'h02;
+        p2_wdata = 64'h2222_2222_2222_2222;
+        clk.next(1);
+        p2_wmask = 8'h04;
+        p2_wdata = 64'h3333_3333_3333_3333;
+        clk.next(1);
+        p2_wmask = 8'h08;
+        p2_wdata = 64'h4444_4444_4444_4444;
+        clk.next(1);
+        p2_wmask = 8'h10;
+        p2_wdata = 64'h5555_5555_5555_5555;
+        clk.next(1);
+        p2_wmask = 8'h20;
+        p2_wdata = 64'h6666_6666_6666_6666;
+        clk.next(1);
+        p2_wmask = 8'h40;
+        p2_wdata = 64'h7777_7777_7777_7777;
+        clk.next(1);
+        p2_wmask = 8'h80;
+        p2_wdata = 64'h8888_8888_8888_8888;
+        clk.next(1);
+
+        p2_wen = 0;
+        p2_ren = 1;
+        clk.next(1);
+        $assert(p2_rdata == 64'h8877_6655_4433_2211);
+        $finish();
+    }
+}

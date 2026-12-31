@@ -1,171 +1,342 @@
 import types::*;
 import corectrl::*;
+import memory_map::*;
 
 module Core (
-    clk: input clock,
-    rst: input reset,
+    clk : input clock,
+    rst : input reset,
+    stop: input logic,
 
-    imem_addr : output UIntX,
-    imem_rdata: input  Inst ,
+    inst_addr : output UIntX,
+    inst_ren  : output logic,
+    inst_rdata: input  Inst ,
+    inst_fault: input  logic,
 
-    dmem_addr : output UIntX   ,
-    dmem_rdata: input  UIntX   ,
-    dmem_wdata: output UIntX   ,
-    dmem_wmask: output logic<8>,
-    dmem_read : output logic   ,
-    dmem_write: output logic   ,
+    data_addr     : output UIntX   ,
+    data_ren      : output logic   ,
+    data_wen      : output logic   ,
+    data_wdata    : output UIntX   ,
+    data_wmask    : output logic<8>,
+    data_rdata    : input  UIntX   ,
+    data_fault    : input  logic   ,
+    data_req_fault: input  logic   ,
 
-    halted: output logic,
+    halted       : output logic,
+    retired_event: output logic,
+    stall_event  : output logic,
+    flush_event  : output logic,
 ) {
-    var pc     : UIntX;
-    var next_pc: UIntX;
-    var stopped: logic;
+    var fetch_pc   : UIntX;
+    var cycle_count: UIntX;
 
-    var rs1 : RegAddr ;
-    var rs2 : RegAddr ;
-    var rd  : RegAddr ;
-    var ctrl: InstCtrl;
+    var ifid_valid: logic;
+    var ifid_pc   : UIntX;
 
-    var rs1_data: UIntX;
-    var rs2_data: UIntX;
-    var imm     : UIntX;
+    var idex_valid      : logic   ;
+    var idex_pc         : UIntX   ;
+    var idex_rs1        : RegAddr ;
+    var idex_rs2        : RegAddr ;
+    var idex_rd         : RegAddr ;
+    var idex_rs1_data   : UIntX   ;
+    var idex_rs2_data   : UIntX   ;
+    var idex_imm        : UIntX   ;
+    var idex_fetch_fault: logic   ;
+    var idex_ctrl       : InstCtrl;
 
-    var alu_op1   : UIntX;
-    var alu_op2   : UIntX;
-    var alu_result: UIntX;
+    var exmem_valid     : logic      ;
+    var exmem_rd        : RegAddr    ;
+    var exmem_result    : UIntX      ;
+    var exmem_addr      : UIntX      ;
+    var exmem_store_data: UIntX      ;
+    var exmem_store_mask: logic   <8>;
+    var exmem_fault     : logic      ;
+    var exmem_ctrl      : InstCtrl   ;
 
-    var branch_taken: logic;
+    var memwb_valid : logic   ;
+    var memwb_rd    : RegAddr ;
+    var memwb_result: UIntX   ;
+    var memwb_addr  : UIntX   ;
+    var memwb_fault : logic   ;
+    var memwb_ctrl  : InstCtrl;
 
-    var load_data : UIntX;
-    var misaligned: logic;
+    var decode_rs1 : RegAddr ;
+    var decode_rs2 : RegAddr ;
+    var decode_rd  : RegAddr ;
+    var decode_ctrl: InstCtrl;
+    var decode_imm : UIntX   ;
 
-    var wb_data: UIntX;
-    var wb_en  : logic;
+    var rf_data1   : UIntX;
+    var rf_data2   : UIntX;
+    var id_rs1_data: UIntX;
+    var id_rs2_data: UIntX;
+    var wb_en      : logic;
 
-    let pc4: UIntX = pc + 4;
+    var ex_rs1_data         : UIntX   ;
+    var ex_rs2_data         : UIntX   ;
+    var ex_op1              : UIntX   ;
+    var ex_op2              : UIntX   ;
+    var ex_alu_result       : UIntX   ;
+    var ex_mem_addr         : UIntX   ;
+    var ex_store_data       : UIntX   ;
+    var ex_store_mask       : logic<8>;
+    var ex_load_data_unused : UIntX   ;
+    var ex_misaligned       : logic   ;
+    var wb_mem_addr_unused  : UIntX   ;
+    var wb_store_data_unused: UIntX   ;
+    var wb_store_mask_unused: logic<8>;
+    var wb_load_data        : UIntX   ;
+    var wb_misaligned_unused: logic   ;
+    let wb_data             : UIntX    = if memwb_ctrl.wb_sel == WbSel::MEM ? wb_load_data : memwb_result;
+    var branch_taken        : logic   ;
+    var ex_next_pc          : UIntX   ;
+    var ex_fault            : logic   ;
+    var mem_fault_now       : logic   ;
+    var branch_redirect     : logic   ;
+    var load_use_stall      : logic   ;
+    var fetch_collision     : logic   ;
 
-    let mem_access: logic = ctrl.mem_read || ctrl.mem_write;
-
-    let control_taken: logic = branch_taken || ctrl.jump_op != JumpOp::NONE;
-
-    let fault: logic = ctrl.illegal || (mem_access && misaligned) || (control_taken && next_pc[1:0] != 0);
-
-    let active: logic = !stopped && !fault;
+    assign retired_event = memwb_valid && !memwb_fault;
+    assign stall_event   = (load_use_stall || fetch_collision) && !mem_fault_now && !ex_fault;
+    assign flush_event   = branch_redirect;
 
     inst u_decoder: Decoder (
-        inst_data: imem_rdata,
-        rs1      : rs1       ,
-        rs2      : rs2       ,
-        rd       : rd        ,
-        ctrl     : ctrl      ,
+        inst_data: inst_rdata ,
+        rs1      : decode_rs1 ,
+        rs2      : decode_rs2 ,
+        rd       : decode_rd  ,
+        ctrl     : decode_ctrl,
     );
 
     inst u_regfile: RegisterFile (
-        clk   : clk     ,
-        rs1   : rs1     ,
-        rs2   : rs2     ,
-        rd    : rd      ,
-        wen   : wb_en   ,
-        wdata : wb_data ,
-        rdata1: rs1_data,
-        rdata2: rs2_data,
+        clk   : clk       ,
+        rs1   : decode_rs1,
+        rs2   : decode_rs2,
+        rd    : memwb_rd  ,
+        wen   : wb_en     ,
+        wdata : wb_data   ,
+        rdata1: rf_data1  ,
+        rdata2: rf_data2  ,
     );
 
     inst u_immgen: ImmediateGenerator (
-        inst_data: imem_rdata   ,
-        imm_type : ctrl.imm_type,
-        imm      : imm          ,
+        inst_data: inst_rdata          ,
+        imm_type : decode_ctrl.imm_type,
+        imm      : decode_imm          ,
     );
 
     inst u_alu: Alu (
-        op1    : alu_op1     ,
-        op2    : alu_op2     ,
-        op     : ctrl.alu_op ,
-        is_word: ctrl.is_word,
-        result : alu_result  ,
+        op1    : ex_op1           ,
+        op2    : ex_op2           ,
+        op     : idex_ctrl.alu_op ,
+        is_word: idex_ctrl.is_word,
+        result : ex_alu_result    ,
     );
 
     inst u_branch: BranchUnit (
-        op1      : rs1_data      ,
-        op2      : rs2_data      ,
-        branch_op: ctrl.branch_op,
-        taken    : branch_taken  ,
+        op1      : ex_rs1_data        ,
+        op2      : ex_rs2_data        ,
+        branch_op: idex_ctrl.branch_op,
+        taken    : branch_taken       ,
     );
 
-    inst u_lsu: LoadStoreUnit (
-        addr        : alu_result       ,
-        store_data  : rs2_data         ,
-        mem_rdata   : dmem_rdata       ,
-        mem_size    : ctrl.mem_size    ,
-        mem_unsigned: ctrl.mem_unsigned,
-        mem_addr    : dmem_addr        ,
-        mem_wdata   : dmem_wdata       ,
-        mem_wmask   : dmem_wmask       ,
-        load_data   : load_data        ,
-        misaligned  : misaligned       ,
+    inst u_lsu_ex: LoadStoreUnit (
+        addr        : ex_alu_result         ,
+        store_data  : ex_rs2_data           ,
+        mem_rdata   : 64'h0                 ,
+        mem_size    : idex_ctrl.mem_size    ,
+        mem_unsigned: idex_ctrl.mem_unsigned,
+        mem_addr    : ex_mem_addr           ,
+        mem_wdata   : ex_store_data         ,
+        mem_wmask   : ex_store_mask         ,
+        load_data   : ex_load_data_unused   ,
+        misaligned  : ex_misaligned         ,
+    );
+
+    inst u_lsu_wb: LoadStoreUnit (
+        addr        : memwb_addr             ,
+        store_data  : 64'h0                  ,
+        mem_rdata   : data_rdata             ,
+        mem_size    : memwb_ctrl.mem_size    ,
+        mem_unsigned: memwb_ctrl.mem_unsigned,
+        mem_addr    : wb_mem_addr_unused     ,
+        mem_wdata   : wb_store_data_unused   ,
+        mem_wmask   : wb_store_mask_unused   ,
+        load_data   : wb_load_data           ,
+        misaligned  : wb_misaligned_unused   ,
     );
 
     always_comb {
-        case ctrl.op1_sel {
-            Op1Sel::RS1 : alu_op1 = rs1_data;
-            Op1Sel::PC  : alu_op1 = pc;
-            Op1Sel::ZERO: alu_op1 = 0;
-            default     : alu_op1 = 0;
+        wb_en = memwb_valid && memwb_ctrl.reg_wen && !memwb_fault && !data_fault && rst && !stop && !halted;
+
+        id_rs1_data = rf_data1;
+        id_rs2_data = rf_data2;
+
+        if decode_rs1 == 0 {
+            id_rs1_data = 0;
+        } else if wb_en && memwb_rd == decode_rs1 {
+            id_rs1_data = wb_data;
         }
 
-        case ctrl.op2_sel {
-            Op2Sel::RS2: alu_op2 = rs2_data;
-            Op2Sel::IMM: alu_op2 = imm;
-            default    : alu_op2 = 0;
+        if decode_rs2 == 0 {
+            id_rs2_data = 0;
+        } else if wb_en && memwb_rd == decode_rs2 {
+            id_rs2_data = wb_data;
         }
-    }
 
-    always_comb {
-        case ctrl.wb_sel {
-            WbSel::ALU: wb_data = alu_result;
-            WbSel::MEM: wb_data = load_data;
-            WbSel::PC4: wb_data = pc4;
-            default   : wb_data = 0;
+        ex_rs1_data = idex_rs1_data;
+        ex_rs2_data = idex_rs2_data;
+
+        if exmem_valid && exmem_ctrl.reg_wen && !exmem_ctrl.mem_read && !exmem_fault && exmem_rd != 0 && exmem_rd == idex_rs1 {
+            ex_rs1_data = exmem_result;
+        } else if memwb_valid && memwb_ctrl.reg_wen && !memwb_fault && memwb_rd != 0 && memwb_rd == idex_rs1 {
+            ex_rs1_data = wb_data;
         }
-    }
 
-    always_comb {
-        next_pc = pc4;
+        if exmem_valid && exmem_ctrl.reg_wen && !exmem_ctrl.mem_read && !exmem_fault && exmem_rd != 0 && exmem_rd == idex_rs2 {
+            ex_rs2_data = exmem_result;
+        } else if memwb_valid && memwb_ctrl.reg_wen && !memwb_fault && memwb_rd != 0 && memwb_rd == idex_rs2 {
+            ex_rs2_data = wb_data;
+        }
 
-        case ctrl.jump_op {
-            JumpOp::JAL: {
-                next_pc = alu_result;
-            }
+        case idex_ctrl.op1_sel {
+            Op1Sel::RS1 : ex_op1 = ex_rs1_data;
+            Op1Sel::PC  : ex_op1 = idex_pc;
+            Op1Sel::ZERO: ex_op1 = 0;
+            default     : ex_op1 = 0;
+        }
 
-            JumpOp::JALR: {
-                next_pc = {alu_result[63:1], 1'b0};
-            }
+        case idex_ctrl.op2_sel {
+            Op2Sel::RS2: ex_op2 = ex_rs2_data;
+            Op2Sel::IMM: ex_op2 = idex_imm;
+            default    : ex_op2 = 0;
+        }
 
-            default: {
+        ex_next_pc = idex_pc + 4;
+        case idex_ctrl.jump_op {
+            JumpOp::JAL : ex_next_pc = ex_alu_result;
+            JumpOp::JALR: ex_next_pc = {ex_alu_result[63:1], 1'b0};
+            default     : {
                 if branch_taken {
-                    next_pc = alu_result;
+                    ex_next_pc = ex_alu_result;
                 }
             }
         }
+
+        ex_fault = idex_valid
+            && (idex_fetch_fault || idex_ctrl.illegal || ((idex_ctrl.mem_read || idex_ctrl.mem_write) && ex_misaligned)
+                || ((branch_taken || idex_ctrl.jump_op != JumpOp::NONE) && ex_next_pc[1:0] != 0));
+
+        mem_fault_now = exmem_valid && (exmem_fault || ((exmem_ctrl.mem_read || exmem_ctrl.mem_write) && data_req_fault));
+
+        load_use_stall = ifid_valid && idex_valid && idex_ctrl.mem_read && idex_rd != 0
+            && ((decode_ctrl.uses_rs1 && decode_rs1 == idex_rd) || (decode_ctrl.uses_rs2 && decode_rs2 == idex_rd));
+
+        branch_redirect = idex_valid && (branch_taken || idex_ctrl.jump_op != JumpOp::NONE) && !ex_fault && !mem_fault_now && !memwb_fault && !stop && !halted;
+
+        inst_addr       = if branch_redirect ? ex_next_pc : fetch_pc;
+        fetch_collision = exmem_valid && exmem_ctrl.mem_write && inst_addr[63:3] == exmem_addr[63:3];
+        inst_ren        = !fetch_collision && rst && !halted && !stop && !memwb_fault && !mem_fault_now && !ex_fault && (branch_redirect || !load_use_stall);
+
+        data_addr  = exmem_addr;
+        data_ren   = rst && !halted && !stop && !memwb_fault && exmem_valid && exmem_ctrl.mem_read && !exmem_fault;
+        data_wen   = rst && !halted && !stop && !memwb_fault && exmem_valid && exmem_ctrl.mem_write && !exmem_fault;
+        data_wdata = exmem_store_data;
+        data_wmask = exmem_store_mask;
+
     }
-
-    assign imem_addr = pc;
-    assign halted    = stopped;
-
-    assign wb_en      = active && ctrl.reg_wen && rst;
-    assign dmem_read  = active && ctrl.mem_read && rst;
-    assign dmem_write = active && ctrl.mem_write && rst;
 
     always_ff (clk, rst) {
         if_reset {
-            pc      = 0;
-            stopped = 0;
+            fetch_pc         = MASK_ROM_BASE;
+            cycle_count      = 0;
+            ifid_valid       = 0;
+            ifid_pc          = 0;
+            idex_valid       = 0;
+            idex_pc          = 0;
+            idex_rs1         = 0;
+            idex_rs2         = 0;
+            idex_rd          = 0;
+            idex_rs1_data    = 0;
+            idex_rs2_data    = 0;
+            idex_imm         = 0;
+            idex_fetch_fault = 0;
+            idex_ctrl        = '0;
+            exmem_valid      = 0;
+            exmem_rd         = 0;
+            exmem_result     = 0;
+            exmem_addr       = 0;
+            exmem_store_data = 0;
+            exmem_store_mask = 0;
+            exmem_fault      = 0;
+            exmem_ctrl       = '0;
+            memwb_valid      = 0;
+            memwb_rd         = 0;
+            memwb_result     = 0;
+            memwb_addr       = 0;
+            memwb_fault      = 0;
+            memwb_ctrl       = '0;
+            halted           = 0;
+        } else if stop || (memwb_valid && memwb_fault) {
+            cycle_count = cycle_count + 1;
+            halted      = 1;
+            ifid_valid  = 0;
+            idex_valid  = 0;
+            exmem_valid = 0;
+            memwb_valid = 0;
         } else {
-            if !stopped {
-                if fault {
-                    stopped = 1;
+            cycle_count  = cycle_count + 1;
+            memwb_valid  = exmem_valid;
+            memwb_rd     = exmem_rd;
+            memwb_result = exmem_result;
+            memwb_addr   = exmem_addr;
+            memwb_fault  = exmem_fault || (exmem_valid && (exmem_ctrl.mem_read || exmem_ctrl.mem_write) && data_req_fault);
+            memwb_ctrl   = exmem_ctrl;
+
+            if mem_fault_now {
+                exmem_valid = 0;
+                idex_valid  = 0;
+                ifid_valid  = 0;
+            } else {
+                exmem_valid = idex_valid;
+                exmem_rd    = idex_rd;
+                if idex_ctrl.wb_sel == WbSel::PC4 {
+                    exmem_result = idex_pc + 4;
+                } else if idex_ctrl.wb_sel == WbSel::CYCLE {
+                    exmem_result = cycle_count;
                 } else {
-                    pc = next_pc;
+                    exmem_result = ex_alu_result;
+                }
+                exmem_addr       = ex_mem_addr;
+                exmem_store_data = ex_store_data;
+                exmem_store_mask = ex_store_mask;
+                exmem_fault      = ex_fault;
+                exmem_ctrl       = idex_ctrl;
+
+                if ex_fault || load_use_stall || branch_redirect {
+                    idex_valid = 0;
+                } else {
+                    idex_valid       = ifid_valid;
+                    idex_pc          = ifid_pc;
+                    idex_rs1         = decode_rs1;
+                    idex_rs2         = decode_rs2;
+                    idex_rd          = decode_rd;
+                    idex_rs1_data    = id_rs1_data;
+                    idex_rs2_data    = id_rs2_data;
+                    idex_imm         = decode_imm;
+                    idex_fetch_fault = inst_fault;
+                    idex_ctrl        = decode_ctrl;
+                }
+
+                if ex_fault {
+                    ifid_valid = 0;
+                } else if !load_use_stall {
+                    ifid_valid = inst_ren;
+                    if fetch_collision {
+                        fetch_pc = inst_addr;
+                    } else if inst_ren {
+                        ifid_pc  = inst_addr;
+                        fetch_pc = inst_addr + 4;
+                    }
                 }
             }
         }

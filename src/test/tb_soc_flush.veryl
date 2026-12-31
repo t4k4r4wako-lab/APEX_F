@@ -1,0 +1,53 @@
+import types::*;
+
+#[test(tb_soc_flush)]
+module tb_soc_flush {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    var halted        : logic;
+    var uart_tx       : logic;
+    var uart_tx_valid : logic;
+    var uart_tx_data  : logic<8>;
+    var test_done     : logic;
+    var test_failed   : logic;
+    var test_exit_code: logic<16>;
+
+    var stall_event: logic;
+    var stalls: UIntX;
+    inst u_top: Top #(
+        RAM_DEPTH        : 8192,
+        DRAM_LOGICAL_SIZE: 65536,
+        RAM_INIT_FILE    : "tests/build/flush_side_effect.ram.hex",
+    ) (
+        retired_event: _, stall_event, flush_event: _,
+        clk           : clk            ,
+        rst           : rst            ,
+        halted        : halted         ,
+        uart_tx       : uart_tx        ,
+        uart_tx_valid : uart_tx_valid  ,
+        uart_tx_data  : uart_tx_data   ,
+        test_done     : test_done      ,
+        test_failed   : test_failed    ,
+        test_exit_code: test_exit_code ,
+    );
+
+    initial {
+        stalls = 0;
+        rst.assert();
+        for _i in 0..2000 {
+            clk.next(1);
+            if stall_event {
+                stalls = stalls + 1;
+            }
+            if halted {
+                break;
+            }
+        }
+        $assert(stalls == 2);
+        $assert(test_done == 1);
+        $assert(test_failed == 0);
+        $assert(test_exit_code == 0);
+        $finish();
+    }
+}

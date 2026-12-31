@@ -1,0 +1,197 @@
+import types::*;
+
+module Uart16550 #(
+    param CLOCK_HZ    : u32 = 50_000_000,
+    param DEFAULT_BAUD: u32 = 115_200   ,
+) (
+    clk             : input  clock   ,
+    rst             : input  reset   ,
+    addr            : input  UIntX   ,
+    ren             : input  logic   ,
+    wen             : input  logic   ,
+    wdata           : input  UIntX   ,
+    wmask           : input  logic<8>,
+    rdata           : output UIntX   ,
+    tx              : output logic   ,
+    tx_observe_valid: output logic   ,
+    tx_observe_data : output logic<8>,
+) {
+    const RESET_DIVISOR: u16 = (CLOCK_HZ / (DEFAULT_BAUD * 16)) as u16;
+
+    var ier       : logic<8>      ;
+    var fcr       : logic<8>      ;
+    var lcr       : logic<8>      ;
+    var mcr       : logic<8>      ;
+    var scr       : logic<8>      ;
+    var divisor   : logic<16>     ;
+    var tx_fifo   : logic<8>  [16];
+    var tx_head   : logic<4>      ;
+    var tx_tail   : logic<4>      ;
+    var tx_count  : logic<5>      ;
+    var tx_state  : logic<4>      ;
+    var tx_shift  : logic<8>      ;
+    var tx_current: logic<8>      ;
+    var baud_count: logic<20>     ;
+    var read_byte : logic<8>      ;
+    var write_byte: logic<8>      ;
+    var tx_line   : logic         ;
+
+    let reg_index        : logic<3>  = addr[2:0];
+    let read_shift       : logic<6>  = {addr[2:0], 3'b000};
+    let write_valid      : logic     = wen && wmask[addr[2:0]];
+    let thr_write        : logic     = write_valid && reg_index == 0 && !lcr[7];
+    let tx_clear         : logic     = write_valid && reg_index == 2 && write_byte[2];
+    let tx_full          : logic     = if fcr[0] ? tx_count == 5'd16 : tx_count != 0;
+    let enqueue          : logic     = thr_write && !tx_full;
+    let dequeue          : logic     = tx_state == 0 && tx_count != 0 && !tx_clear;
+    let holding_empty    : logic     = tx_count == 0;
+    let transmitter_empty: logic     = holding_empty && tx_state == 0;
+    let baud_limit       : logic<20> = if divisor == 0 ? 20'd1 : {divisor, 4'b0};
+    let read_data        : UIntX     = {56'b0, read_byte} << read_shift;
+
+    always_comb {
+        write_byte = 0;
+        case reg_index {
+            3'd0   : write_byte = wdata[7:0];
+            3'd1   : write_byte = wdata[15:8];
+            3'd2   : write_byte = wdata[23:16];
+            3'd3   : write_byte = wdata[31:24];
+            3'd4   : write_byte = wdata[39:32];
+            3'd5   : write_byte = wdata[47:40];
+            3'd6   : write_byte = wdata[55:48];
+            3'd7   : write_byte = wdata[63:56];
+            default: write_byte = 0;
+        }
+
+        read_byte = 0;
+        if lcr[7] && reg_index <: 2 {
+            case reg_index {
+                3'd0   : read_byte = divisor[7:0];
+                3'd1   : read_byte = divisor[15:8];
+                default: read_byte = 0;
+            }
+        } else {
+            case reg_index {
+                3'd0   : read_byte = 0;
+                3'd1   : read_byte = ier;
+                3'd2   : read_byte = if fcr[0] ? 8'hC1 : 8'h01;
+                3'd3   : read_byte = lcr;
+                3'd4   : read_byte = mcr;
+                3'd5   : read_byte = {1'b0, transmitter_empty, holding_empty, 4'b0000, 1'b0};
+                3'd6   : read_byte = 0;
+                3'd7   : read_byte = scr;
+                default: read_byte = 0;
+            }
+        }
+
+        tx_line = 1;
+        if tx_state == 1 {
+            tx_line = 0;
+        } else if tx_state >= 2 && tx_state <= 9 {
+            tx_line = tx_shift[0];
+        }
+    }
+
+    assign tx = tx_line;
+
+    always_ff (clk, rst) {
+        if_reset {
+            rdata    = 0;
+            ier      = 0;
+            fcr      = 0;
+            lcr      = 0;
+            mcr      = 0;
+            scr      = 0;
+            divisor  = RESET_DIVISOR;
+            tx_head  = 0;
+            tx_tail  = 0;
+            tx_count = 0;
+            for i in 0..16 {
+                tx_fifo[i] = 0;
+            }
+            tx_state         = 0;
+            tx_shift         = 0;
+            tx_current       = 0;
+            baud_count       = 0;
+            tx_observe_valid = 0;
+            tx_observe_data  = 0;
+        } else {
+            tx_observe_valid = 0;
+
+            if ren {
+                rdata = read_data;
+            }
+
+            if write_valid {
+                case reg_index {
+                    3'd0: {
+                        if lcr[7] {
+                            divisor[7:0] = write_byte;
+                        }
+                    }
+                    3'd1: {
+                        if lcr[7] {
+                            divisor[15:8] = write_byte;
+                        } else {
+                            ier = write_byte & 8'h0F;
+                        }
+                    }
+                    3'd2   : fcr = write_byte;
+                    3'd3   : lcr = write_byte;
+                    3'd4   : mcr = write_byte;
+                    3'd7   : scr = write_byte;
+                    default: {}
+                }
+            }
+
+            if tx_clear {
+                tx_head  = 0;
+                tx_tail  = 0;
+                tx_count = 0;
+            } else {
+                if enqueue {
+                    tx_fifo[tx_tail] = write_byte;
+                    tx_tail          = tx_tail + 4'd1;
+                }
+                if dequeue {
+                    tx_current = tx_fifo[tx_head];
+                    tx_shift   = tx_fifo[tx_head];
+                    tx_head    = tx_head + 4'd1;
+                    tx_state   = 1;
+                    baud_count = baud_limit - 20'd1;
+                }
+
+                case {enqueue, dequeue} {
+                    2'b10  : tx_count = tx_count + 5'd1;
+                    2'b01  : tx_count = tx_count - 5'd1;
+                    default: {}
+                }
+            }
+
+            if tx_state != 0 {
+                if baud_count != 0 {
+                    baud_count = baud_count - 20'd1;
+                } else {
+                    baud_count = baud_limit - 20'd1;
+                    case tx_state {
+                        4'd1                                    : tx_state = 2;
+                        4'd2, 4'd3, 4'd4, 4'd5, 4'd6, 4'd7, 4'd8: {
+                            tx_shift = tx_shift >> 1;
+                            tx_state = tx_state + 4'd1;
+                        }
+                        4'd9: {
+                            tx_shift = tx_shift >> 1;
+                            tx_state = 10;
+                        }
+                        4'd10: {
+                            tx_state         = 0;
+                            tx_observe_valid = 1;
+                            tx_observe_data  = tx_current;
+                        }
+                        default: tx_state = 0;
+                    }
+                }
+            }
+        }
+    }
+}

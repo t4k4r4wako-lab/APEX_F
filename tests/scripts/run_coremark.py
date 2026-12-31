@@ -12,10 +12,10 @@ CORE = ROOT / "third_party/coremark"
 PORT = ROOT / "tests/coremark"
 
 PREFIX = "riscv64-unknown-elf-"
-FREQ = 100_000_000
+FREQ = 50_000_000
 
 FLAGS = """
--O2 -march=rv64i -mabi=lp64 -mno-relax
+-O2 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax
 -msmall-data-limit=0 -ffreestanding -fno-builtin
 -fno-pic -fno-pie -fno-stack-protector -fno-common
 -fno-unwind-tables -fno-asynchronous-unwind-tables
@@ -59,6 +59,10 @@ def verify_isa(elf):
         r"^\s*[0-9a-f]+:\s+([0-9a-f]+)\s+(\S+)",
         output, re.M,
     ):
+        # GNU objdump prints the RV64 cycle CSR read as .insn when -M
+        # no-aliases is selected, so allow only its exact CSRRS encoding.
+        if op in (".insn", "csrrs") and int(code, 16) & 0xfffff07f == 0xc0002073:
+            continue
         if len(code) != 8 or op not in ALLOWED:
             raise RuntimeError(f"Unsupported instruction: {op}")
 
@@ -156,6 +160,13 @@ def main():
     if re.search(r"\bERROR!.*crc", output, re.I):
         raise RuntimeError("CoreMark CRC error")
 
+    if iterations == 1 and final != 0xe714:
+        raise RuntimeError("Unexpected one-iteration crcfinal")
+    if read(r"Iterations\s*:\s*(\d+)") != iterations:
+        raise RuntimeError("Iteration count mismatch")
+    if cycles >= 10 * FREQ and "Correct operation validated" not in output:
+        raise RuntimeError("CoreMark validation missing")
+    retired = read(r"RETIRED:\s*(\d+)")
     score = iterations * 1_000_000 / cycles
     duration = cycles / FREQ
 
@@ -164,11 +175,10 @@ def main():
     print(f"CRC             : PASS (0x{final:04x})")
     print(f"Benchmark cycles: {cycles:,}")
     print(f"Total cycles    : {total:,}")
+    print(f"Whole-run IPC   : {retired / total:.6f}")
     print(f"CoreMark/MHz    : {score:.6f}")
-    print(f"CoreMark @100MHz: {score * 100:.6f}")
     print(f"Virtual duration: {duration:.6f} s")
     print(f"Wall time       : {elapsed:.3f} s")
-    print(f"10s requirement : {'MET' if duration >= 10 else 'NOT MET'}")
     print("Development reference score")
 
 

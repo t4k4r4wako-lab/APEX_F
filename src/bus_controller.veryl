@@ -1,0 +1,183 @@
+import types::*;
+import memory_map::*;
+
+module BusController #(
+    param RAM_DEPTH        : u32 = 8192             ,
+    param DRAM_LOGICAL_SIZE: u64 = DRAM_DEFAULT_SIZE,
+) (
+    clk: input clock,
+    rst: input reset,
+
+    inst_fault: output logic,
+    inst_addr : input  UIntX,
+    inst_ren  : input  logic,
+    inst_rdata: output Inst ,
+
+    data_fault    : output logic   ,
+    data_req_fault: output logic   ,
+    data_addr     : input  UIntX   ,
+    data_ren      : input  logic   ,
+    data_wen      : input  logic   ,
+    data_wdata    : input  UIntX   ,
+    data_wmask    : input  logic<8>,
+    data_rdata    : output UIntX   ,
+
+    ram_inst_rdata: input  UIntX,
+    ram_inst_addr : output UIntX,
+    ram_inst_ren  : output logic,
+
+    ram_data_rdata: input  UIntX   ,
+    ram_data_addr : output UIntX   ,
+    ram_data_ren  : output logic   ,
+    ram_data_wen  : output logic   ,
+    ram_data_wdata: output UIntX   ,
+    ram_data_wmask: output logic<8>,
+
+    rom_inst_rdata: input  UIntX,
+    rom_inst_addr : output UIntX,
+    rom_inst_ren  : output logic,
+
+    rom_data_rdata: input  UIntX,
+    rom_data_addr : output UIntX,
+    rom_data_ren  : output logic,
+
+    uart_rdata: input  UIntX   ,
+    uart_addr : output UIntX   ,
+    uart_ren  : output logic   ,
+    uart_wen  : output logic   ,
+    uart_wdata: output UIntX   ,
+    uart_wmask: output logic<8>,
+
+    finisher_rdata: input  UIntX   ,
+    finisher_addr : output UIntX   ,
+    finisher_ren  : output logic   ,
+    finisher_wen  : output logic   ,
+    finisher_wdata: output UIntX   ,
+    finisher_wmask: output logic<8>,
+) {
+    const RAM_PHYSICAL_SIZE: u64 = (RAM_DEPTH as u64) * 64'h8;
+
+    let inst_ram_sel: logic = inst_addr >= DRAM_BASE && inst_addr <: (DRAM_BASE + DRAM_LOGICAL_SIZE) && inst_addr <: (DRAM_BASE + RAM_PHYSICAL_SIZE);
+
+    let inst_rom_sel: logic = inst_addr >= MASK_ROM_BASE && inst_addr <: (MASK_ROM_BASE + MASK_ROM_SIZE);
+
+    let inst_addr_fault: logic = !(inst_ram_sel || inst_rom_sel) || inst_addr[1:0] != 0;
+
+    assign ram_inst_addr = inst_addr - DRAM_BASE;
+    assign rom_inst_addr = inst_addr - MASK_ROM_BASE;
+
+    assign ram_inst_ren = inst_ren && inst_ram_sel && !inst_addr_fault;
+
+    assign rom_inst_ren = inst_ren && inst_rom_sel && !inst_addr_fault;
+
+    var inst_ram_sel_q: logic;
+    var inst_rom_sel_q: logic;
+    var inst_half_q   : logic;
+    var inst_word     : UIntX;
+
+    always_ff (clk, rst) {
+        if_reset {
+            inst_ram_sel_q = 0;
+            inst_rom_sel_q = 0;
+            inst_half_q    = 0;
+            inst_fault     = 0;
+        } else if inst_ren {
+            inst_ram_sel_q = inst_ram_sel && !inst_addr_fault;
+            inst_rom_sel_q = inst_rom_sel && !inst_addr_fault;
+            inst_half_q    = inst_addr[2];
+            inst_fault     = inst_addr_fault;
+        }
+    }
+
+    always_comb {
+        inst_word = 0;
+
+        if inst_ram_sel_q {
+            inst_word = ram_inst_rdata;
+        } else if inst_rom_sel_q {
+            inst_word = rom_inst_rdata;
+        }
+    }
+
+    assign inst_rdata = if inst_half_q ? inst_word[63:32] : inst_word[31:0];
+
+    let data_ram_sel: logic = data_addr >= DRAM_BASE && data_addr <: (DRAM_BASE + DRAM_LOGICAL_SIZE) && data_addr <: (DRAM_BASE + RAM_PHYSICAL_SIZE);
+
+    let data_rom_sel: logic = data_addr >= MASK_ROM_BASE && data_addr <: (MASK_ROM_BASE + MASK_ROM_SIZE);
+
+    let data_uart_sel: logic = data_addr >= UART0_BASE && data_addr <: (UART0_BASE + UART0_SIZE);
+
+    let data_finisher_sel: logic = data_addr >= TEST_FINISHER_BASE && data_addr <: (TEST_FINISHER_BASE + TEST_FINISHER_SIZE);
+
+    let data_uart_bad_offset: logic = data_uart_sel && data_addr >= (UART0_BASE + 8);
+
+    let data_uart_bad_mask: logic = data_uart_sel && data_wen && !data_wmask[data_addr[2:0]];
+
+    let data_finisher_bad_access: logic = data_finisher_sel
+        && (data_addr != TEST_FINISHER_BASE || (data_wen && data_wmask != 8'h03 && data_wmask != 8'h0F && data_wmask != 8'hFF));
+
+    let data_addr_fault: logic = !(data_ram_sel || data_rom_sel || data_uart_sel || data_finisher_sel) || (data_rom_sel && data_wen) || data_uart_bad_offset
+        || data_uart_bad_mask || data_finisher_bad_access;
+
+    assign data_req_fault = (data_ren || data_wen) && data_addr_fault;
+
+    assign ram_data_addr  = data_addr - DRAM_BASE;
+    assign ram_data_ren   = data_ren && data_ram_sel && !data_addr_fault;
+    assign ram_data_wen   = data_wen && data_ram_sel && !data_addr_fault;
+    assign ram_data_wdata = data_wdata;
+    assign ram_data_wmask = data_wmask;
+
+    assign rom_data_addr = data_addr - MASK_ROM_BASE;
+    assign rom_data_ren  = data_ren && data_rom_sel && !data_addr_fault;
+
+    assign uart_addr  = data_addr - UART0_BASE;
+    assign uart_ren   = data_ren && data_uart_sel && !data_addr_fault;
+    assign uart_wen   = data_wen && data_uart_sel && !data_addr_fault;
+    assign uart_wdata = data_wdata;
+    assign uart_wmask = data_wmask;
+
+    assign finisher_addr  = data_addr - TEST_FINISHER_BASE;
+    assign finisher_ren   = data_ren && data_finisher_sel && !data_addr_fault;
+    assign finisher_wen   = data_wen && data_finisher_sel && !data_addr_fault;
+    assign finisher_wdata = data_wdata;
+    assign finisher_wmask = data_wmask;
+
+    var data_ram_sel_q     : logic;
+    var data_rom_sel_q     : logic;
+    var data_uart_sel_q    : logic;
+    var data_finisher_sel_q: logic;
+
+    always_ff (clk, rst) {
+        if_reset {
+            data_ram_sel_q      = 0;
+            data_rom_sel_q      = 0;
+            data_uart_sel_q     = 0;
+            data_finisher_sel_q = 0;
+            data_fault          = 0;
+        } else if data_ren || data_wen {
+            data_ram_sel_q = data_ren && data_ram_sel && !data_addr_fault;
+
+            data_rom_sel_q = data_ren && data_rom_sel && !data_addr_fault;
+
+            data_uart_sel_q = data_ren && data_uart_sel && !data_addr_fault;
+
+            data_finisher_sel_q = data_ren && data_finisher_sel && !data_addr_fault;
+
+            data_fault = data_addr_fault;
+        }
+    }
+
+    always_comb {
+        data_rdata = 0;
+
+        if data_ram_sel_q {
+            data_rdata = ram_data_rdata;
+        } else if data_rom_sel_q {
+            data_rdata = rom_data_rdata;
+        } else if data_uart_sel_q {
+            data_rdata = uart_rdata;
+        } else if data_finisher_sel_q {
+            data_rdata = finisher_rdata;
+        }
+    }
+}
